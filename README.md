@@ -35,7 +35,7 @@ Requires JDK 17 and the Android SDK.
 ./gradlew assembleRelease
 ```
 
-The APK lands in `app/build/outputs/apk/release/`. Every push to `main` builds an APK in GitHub Actions; tagging `v*` publishes a release.
+The APK lands in `app/build/outputs/apk/release/`. Every push to `main` builds a signed APK and publishes it as the release named in `version.txt`.
 
 **Stack:** Kotlin · Jetpack Compose · Material 3 · Room · Glance · DataStore
 
