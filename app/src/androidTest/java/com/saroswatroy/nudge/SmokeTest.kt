@@ -27,55 +27,57 @@ class SmokeTest {
     private fun shot(name: String) {
         rule.waitForIdle()
         Thread.sleep(600)
-        val bitmap = instrumentation.uiAutomation.takeScreenshot() ?: return
+        val full = instrumentation.uiAutomation.takeScreenshot() ?: return
+        val scale = 540f / full.width
+        val bitmap = Bitmap.createScaledBitmap(full, 540, (full.height * scale).toInt(), true)
         val dir = File(instrumentation.targetContext.filesDir, "shots").apply { mkdirs() }
-        File(dir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        File(dir, "$name.jpg").outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 72, it) }
     }
 
     @Test
     fun mainFlows() {
         shot("01_today_empty")
 
-        rule.onNodeWithText("New nudge").performClick()
+        rule.onNodeWithText("New nudge", useUnmergedTree = true).performClick()
         rule.waitForIdle()
         rule.onNode(hasSetTextAction()).performTextInput("Call mum tomorrow at 6pm")
         shot("02_new_nudge_sheet")
         rule.onNode(hasSetTextAction()).performImeAction()
         rule.waitForIdle()
 
-        rule.onNodeWithText("New nudge").performClick()
+        rule.onNodeWithText("New nudge", useUnmergedTree = true).performClick()
         rule.waitForIdle()
         rule.onNode(hasSetTextAction()).performTextInput("Stand-up every weekday at 9:30")
         rule.onNode(hasSetTextAction()).performImeAction()
         rule.waitForIdle()
 
-        rule.onNodeWithText("New nudge").performClick()
+        rule.onNodeWithText("New nudge", useUnmergedTree = true).performClick()
         rule.waitForIdle()
         rule.onNode(hasSetTextAction()).performTextInput("Buy oat milk")
         rule.onNode(hasSetTextAction()).performImeAction()
         rule.waitForIdle()
 
-        rule.onNodeWithText("Call mum").assertIsDisplayed()
-        rule.onNodeWithText("Buy oat milk").assertIsDisplayed()
+        rule.onNodeWithText("Call mum", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("Buy oat milk", useUnmergedTree = true).assertIsDisplayed()
         shot("03_today_with_items")
 
-        rule.onNodeWithText("Call mum").performClick()
+        rule.onNodeWithText("Call mum", useUnmergedTree = true).performClick()
         rule.waitForIdle()
         shot("04_edit_sheet")
-        rule.onNodeWithText("Cancel").performClick()
+        rule.onNodeWithText("Cancel", useUnmergedTree = true).performClick()
         rule.waitForIdle()
 
-        rule.onNodeWithText("Lists").performClick()
+        rule.onNodeWithText("Lists", useUnmergedTree = true).performClick()
         shot("05_lists")
 
-        rule.onNodeWithText("Personal").performClick()
+        rule.onNodeWithText("Personal", useUnmergedTree = true).performClick()
         shot("06_list_detail")
         rule.onNodeWithContentDescriptionSafe("Back")
 
-        rule.onNodeWithText("Settings").performClick()
+        rule.onNodeWithText("Settings", useUnmergedTree = true).performClick()
         shot("07_settings")
 
-        rule.onNodeWithText("Today").performClick()
+        rule.onNodeWithText("Today", useUnmergedTree = true).performClick()
         val device = UiDevice.getInstance(instrumentation)
         device.setOrientationLeft()
         Thread.sleep(1500)

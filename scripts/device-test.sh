@@ -24,6 +24,7 @@ adb shell am instrument -w "$PKG.test/androidx.test.runner.AndroidJUnitRunner" |
 
 for f in $(adb shell run-as "$PKG" ls files/shots 2>/dev/null | tr -d '\r'); do
   adb exec-out run-as "$PKG" cat "files/shots/$f" > "$OUT/shots/$f"
+  echo "SHOT $f $(base64 -w0 "$OUT/shots/$f")"
 done
 adb logcat -d -b crash > "$OUT/crash.txt" 2>/dev/null || true
 adb shell getprop ro.build.version.release > "$OUT/android-version.txt"
