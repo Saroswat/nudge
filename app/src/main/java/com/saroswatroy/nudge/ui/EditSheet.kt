@@ -159,11 +159,21 @@ fun EditSheet(
                 .navigationBarsPadding()
                 .imePadding()
         ) {
-            Text(
-                if (existing == null) "New nudge" else "Edit nudge",
-                style = MaterialTheme.typography.headlineSmall
-            )
-            Spacer(Modifier.height(18.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (existing == null) "New nudge" else "Edit nudge",
+                    style = MaterialTheme.typography.headlineSmall,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+                Spacer(Modifier.width(6.dp))
+                Button(
+                    onClick = { save() },
+                    enabled = title.isNotBlank(),
+                    contentPadding = PaddingValues(horizontal = 22.dp, vertical = 10.dp)
+                ) { Text(if (existing == null) "Add" else "Save") }
+            }
+            Spacer(Modifier.height(14.dp))
 
             BasicTextField(
                 value = title,
@@ -328,22 +338,13 @@ fun EditSheet(
                 onClick = { priority = if (priority > 0) 0 else 1 }
             )
 
-            Spacer(Modifier.height(24.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (existing != null) {
-                    TextButton(onClick = { onDelete(existing) }) {
-                        Text("Delete", color = MaterialTheme.colorScheme.error)
-                    }
+            if (existing != null) {
+                Spacer(Modifier.height(20.dp))
+                TextButton(onClick = { onDelete(existing) }, contentPadding = PaddingValues(horizontal = 0.dp)) {
+                    Text("Delete this nudge", color = MaterialTheme.colorScheme.error)
                 }
-                Spacer(Modifier.weight(1f))
-                TextButton(onClick = onDismiss) { Text("Cancel") }
-                Spacer(Modifier.width(8.dp))
-                Button(
-                    onClick = { save() },
-                    enabled = title.isNotBlank(),
-                    contentPadding = PaddingValues(horizontal = 28.dp, vertical = 12.dp)
-                ) { Text(if (existing == null) "Add" else "Save") }
             }
+            Spacer(Modifier.height(8.dp))
         }
     }
 

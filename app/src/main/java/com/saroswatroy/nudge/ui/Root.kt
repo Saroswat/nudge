@@ -8,6 +8,15 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -93,12 +102,15 @@ fun NudgeRoot(vm: MainViewModel) {
 
     val openList = lists.firstOrNull { it.id == openListId }
     val showFab = openList != null || tab != Tab.Settings
+    val config = LocalConfiguration.current
+    val wide = config.screenWidthDp >= 840 || config.screenWidthDp > config.screenHeightDp
+    val useRail = wide && openList == null
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
-            if (openList == null) {
+            if (openList == null && !useRail) {
                 NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
                     Tab.entries.forEach { t ->
                         NavigationBarItem(
@@ -128,7 +140,27 @@ fun NudgeRoot(vm: MainViewModel) {
             }
         }
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
+        Row(Modifier.fillMaxSize().padding(padding)) {
+            if (useRail) {
+                NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+                    Spacer(Modifier.weight(1f))
+                    Tab.entries.forEach { t ->
+                        NavigationRailItem(
+                            selected = tab == t,
+                            onClick = { tab = t },
+                            icon = { Icon(if (tab == t) t.selected else t.idle, contentDescription = null) },
+                            label = { Text(t.label) },
+                            colors = NavigationRailItemDefaults.colors(
+                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                        )
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    Spacer(Modifier.weight(1f))
+                }
+            }
+        Box(Modifier.weight(1f).fillMaxHeight()) {
             val screen: Any = openList?.id ?: tab
             Crossfade(targetState = screen, label = "screen") { target ->
                 when {
@@ -170,6 +202,7 @@ fun NudgeRoot(vm: MainViewModel) {
                     )
                 }
             }
+        }
         }
     }
 

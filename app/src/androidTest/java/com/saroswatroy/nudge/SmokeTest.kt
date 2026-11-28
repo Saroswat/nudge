@@ -2,6 +2,7 @@ package com.saroswatroy.nudge
 
 import android.graphics.Bitmap
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -66,6 +67,7 @@ class SmokeTest {
         shot("04_edit_sheet")
         rule.onNodeWithText("Cancel", useUnmergedTree = true).performClick()
         rule.waitForIdle()
+        rule.onNodeWithText("Edit nudge", useUnmergedTree = true).assertDoesNotExist()
 
         rule.onNodeWithText("Lists", useUnmergedTree = true).performClick()
         shot("05_lists")
