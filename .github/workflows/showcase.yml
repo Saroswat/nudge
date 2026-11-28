@@ -1,0 +1,64 @@
+name: Screenshots
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "app/src/main/**"
+      - "app/src/androidTest/**/ShowcaseTest.kt"
+      - "scripts/showcase.sh"
+      - ".github/workflows/showcase.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  pixel-10-pro-xl-dark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Build app and tests
+        run: chmod +x gradlew && ./gradlew assembleDebug assembleDebugAndroidTest
+
+      - name: Capture on Pixel 10 Pro XL-sized emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7_pro
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -skin 1344x2992
+          script: bash scripts/showcase.sh
+
+      - name: Publish to screenshots branch
+        run: |
+          mkdir -p /tmp/publish/pixel-10-pro-xl-dark
+          cp showcase/*.png showcase/device.txt /tmp/publish/pixel-10-pro-xl-dark/
+          cd /tmp/publish
+          git init -q -b screenshots
+          git config user.name "Saroswat Roy"
+          git config user.email "89775890+Saroswat@users.noreply.github.com"
+          git add -A
+          git commit -qm "Store screenshots: Pixel 10 Pro XL, dark"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" screenshots
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: showcase
+          path: showcase/
