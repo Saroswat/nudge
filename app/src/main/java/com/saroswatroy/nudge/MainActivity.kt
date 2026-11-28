@@ -56,6 +56,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearCompleted() = viewModelScope.launch { repo.clearCompleted() }
     fun setTheme(value: Int) = viewModelScope.launch { prefs.setTheme(value) }
     fun setDynamicColor(value: Boolean) = viewModelScope.launch { prefs.setDynamicColor(value) }
+    fun dismissBatteryTip() = viewModelScope.launch { prefs.dismissBatteryTip() }
 
     suspend fun exportJson(): String = repo.exportJson()
     suspend fun importJson(json: String): Int = repo.importJson(json)

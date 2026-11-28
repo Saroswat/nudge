@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -61,6 +62,11 @@ import com.saroswatroy.nudge.MainViewModel
 import com.saroswatroy.nudge.R
 import com.saroswatroy.nudge.data.Settings
 import com.saroswatroy.nudge.ui.theme.Coral
+import com.saroswatroy.nudge.util.Reliability
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.AlarmOn
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -98,8 +104,10 @@ fun SettingsScreen(settings: Settings, vm: MainViewModel, snackbar: SnackbarHost
         }
     }
 
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     Column(
         Modifier
+            .widthIn(max = 680.dp)
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp)
@@ -146,6 +154,10 @@ fun SettingsScreen(settings: Settings, vm: MainViewModel, snackbar: SnackbarHost
                         .putExtra(AndroidSettings.EXTRA_APP_PACKAGE, context.packageName)
                 )
             }
+        }
+
+        Group("Reliability") {
+            ReliabilityRows()
         }
 
         Group("Your data") {
@@ -205,6 +217,7 @@ fun SettingsScreen(settings: Settings, vm: MainViewModel, snackbar: SnackbarHost
                 textAlign = TextAlign.Center
             )
         }
+    }
     }
 
     pendingImport?.let { json ->
@@ -284,6 +297,29 @@ private fun ActionRow(icon: ImageVector, title: String, subtitle: String, onClic
                 Icons.AutoMirrored.Rounded.KeyboardArrowRight, null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
+        }
+    }
+}
+
+@Composable
+private fun ReliabilityRows() {
+    val context = LocalContext.current
+    var unrestricted by remember { mutableStateOf(Reliability.batteryUnrestricted(context)) }
+    var exact by remember { mutableStateOf(Reliability.exactAlarmsAllowed(context)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        unrestricted = Reliability.batteryUnrestricted(context)
+        exact = Reliability.exactAlarmsAllowed(context)
+    }
+    ActionRow(
+        Icons.Rounded.BatteryChargingFull,
+        "Battery use",
+        if (unrestricted) "Unrestricted, so reminders arrive on time"
+        else "Optimised. If reminders arrive late, set ${Reliability.batteryHint()}"
+    ) { Reliability.openAppBatterySettings(context) }
+    if (!exact) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        ActionRow(Icons.Rounded.AlarmOn, "Exact timing is off", "Tap to allow alarms at the exact minute") {
+            Reliability.openExactAlarmSettings(context)
         }
     }
 }

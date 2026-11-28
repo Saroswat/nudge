@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -70,13 +72,15 @@ fun ListsScreen(
     var creating by remember { mutableStateOf(false) }
     val openCounts = remember(items) { items.filter { !it.done }.groupingBy { it.listId }.eachCount() }
 
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     LazyVerticalGrid(
-        columns = GridCells.Fixed(2),
+        columns = GridCells.Adaptive(minSize = 156.dp),
+        modifier = Modifier.widthIn(max = 920.dp).fillMaxWidth(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 120.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item(span = { GridItemSpan(2) }) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
             Column(Modifier.padding(bottom = 12.dp)) {
                 Text("Lists", style = MaterialTheme.typography.displaySmall)
                 Spacer(Modifier.height(4.dp))
@@ -94,7 +98,7 @@ fun ListsScreen(
                 shape = MaterialTheme.shapes.large,
                 color = color.copy(alpha = 0.14f),
                 modifier = Modifier
-                    .aspectRatio(1.05f)
+                    .heightIn(min = 156.dp)
                     .clip(MaterialTheme.shapes.large)
                     .combinedClickable(onClick = { onOpenList(list) }, onLongClick = { editing = list })
             ) {
@@ -103,7 +107,7 @@ fun ListsScreen(
                         Modifier.size(48.dp).clip(CircleShape).background(color.copy(alpha = 0.22f)),
                         contentAlignment = Alignment.Center
                     ) { Text(list.emoji, fontSize = 24.sp) }
-                    Spacer(Modifier.weight(1f))
+                    Spacer(Modifier.height(28.dp))
                     Text(
                         list.name,
                         style = MaterialTheme.typography.titleLarge,
@@ -125,7 +129,8 @@ fun ListsScreen(
         item(key = "new") {
             Box(
                 Modifier
-                    .aspectRatio(1.05f)
+                    .heightIn(min = 156.dp)
+                    .fillMaxWidth()
                     .clip(MaterialTheme.shapes.large)
                     .border(1.5.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.large)
                     .clickable { creating = true },
@@ -138,6 +143,7 @@ fun ListsScreen(
                 }
             }
         }
+    }
     }
 
     if (creating) {
@@ -178,7 +184,9 @@ fun ListDetailScreen(
     val done = items.filter { it.done }
     val color = Color(list.color)
 
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     LazyColumn(
+        modifier = Modifier.widthIn(max = 680.dp).fillMaxWidth(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -224,6 +232,7 @@ fun ListDetailScreen(
                 }
             }
         }
+    }
     }
 
     if (editing) {

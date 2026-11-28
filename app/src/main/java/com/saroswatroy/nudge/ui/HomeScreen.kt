@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -48,6 +50,7 @@ import com.saroswatroy.nudge.data.Item
 import com.saroswatroy.nudge.data.TaskList
 import com.saroswatroy.nudge.ui.theme.Marigold
 import com.saroswatroy.nudge.util.DateText
+import com.saroswatroy.nudge.util.Reliability
 import com.saroswatroy.nudge.util.toLocalDate
 import java.time.LocalDate
 
@@ -84,18 +87,23 @@ fun HomeScreen(
     onOpen: (Item) -> Unit,
     onDelete: (Item) -> Unit,
     onClearCompleted: () -> Unit,
+    batteryTipDismissed: Boolean,
+    onDismissBatteryTip: () -> Unit,
 ) {
     val listById = remember(lists) { lists.associateBy { it.id } }
     val sections = buildSections(items, now)
     val completed = remember(items) { items.filter { it.done }.sortedByDescending { it.completedAt ?: 0L } }
     var showCompleted by rememberSaveable { mutableStateOf(false) }
 
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     LazyColumn(
+        modifier = Modifier.widthIn(max = 680.dp).fillMaxWidth(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item(key = "header") { Header(items, now) }
         item(key = "notify") { NotificationPrompt() }
+        item(key = "reliability") { ReliabilityPrompt(items, batteryTipDismissed, onDismissBatteryTip) }
 
         if (sections.isEmpty()) {
             item(key = "empty") {
@@ -159,6 +167,7 @@ fun HomeScreen(
                 }
             }
         }
+    }
     }
 }
 
@@ -272,6 +281,52 @@ private fun NotificationPrompt() {
                         launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
                     }
                 }) { Text("Turn on") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReliabilityPrompt(items: List<Item>, dismissed: Boolean, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    var unrestricted by remember { mutableStateOf(Reliability.batteryUnrestricted(context)) }
+    var exact by remember { mutableStateOf(Reliability.exactAlarmsAllowed(context)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        unrestricted = Reliability.batteryUnrestricted(context)
+        exact = Reliability.exactAlarmsAllowed(context)
+    }
+    val hasTimed = items.any { !it.done && it.dueAt != null }
+    val showExact = hasTimed && !exact
+    val showBattery = hasTimed && !showExact && !dismissed && !unrestricted && Reliability.isAggressiveMaker()
+
+    AnimatedVisibility(visible = showExact || showBattery) {
+        Surface(
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+        ) {
+            Column(Modifier.padding(18.dp)) {
+                Text(
+                    if (showExact) "Reminders may run late" else "Keep reminders on time",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    if (showExact) "Allow Nudge to set exact alarms so every reminder arrives at the minute you chose."
+                    else "This phone pauses apps to save battery. In App info, set ${Reliability.batteryHint()}.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    if (!showExact) TextButton(onClick = onDismiss) { Text("Not now") }
+                    Spacer(Modifier.width(8.dp))
+                    FilledTonalButton(onClick = {
+                        if (showExact) Reliability.openExactAlarmSettings(context)
+                        else Reliability.openAppBatterySettings(context)
+                    }) { Text("Fix it") }
+                }
             }
         }
     }

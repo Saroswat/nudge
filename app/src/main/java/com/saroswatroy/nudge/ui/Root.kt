@@ -165,6 +165,8 @@ fun NudgeRoot(vm: MainViewModel) {
                         onOpen = onOpen,
                         onDelete = onDelete,
                         onClearCompleted = vm::clearCompleted,
+                        batteryTipDismissed = settings.batteryTipDismissed,
+                        onDismissBatteryTip = vm::dismissBatteryTip,
                     )
                 }
             }
