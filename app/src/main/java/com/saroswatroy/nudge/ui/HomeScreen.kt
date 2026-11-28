@@ -1,0 +1,278 @@
+package com.saroswatroy.nudge.ui
+
+import android.Manifest
+import android.content.Intent
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import com.saroswatroy.nudge.alarm.Notifications
+import com.saroswatroy.nudge.data.Item
+import com.saroswatroy.nudge.data.TaskList
+import com.saroswatroy.nudge.ui.theme.Marigold
+import com.saroswatroy.nudge.util.DateText
+import com.saroswatroy.nudge.util.toLocalDate
+import java.time.LocalDate
+
+data class Section(val key: String, val title: String, val items: List<Item>, val tone: Color)
+
+@Composable
+private fun buildSections(items: List<Item>, now: Long): List<Section> {
+    val scheme = MaterialTheme.colorScheme
+    return remember(items, now, scheme) {
+        val today = LocalDate.now()
+        val open = items.filter { !it.done }
+        val overdue = open.filter { it.dueAt != null && it.dueAt < now }.sortedBy { it.dueAt }
+        val rest = open.filter { it !in overdue }
+        val dueToday = rest.filter { it.dueAt != null && it.dueAt.toLocalDate() == today }
+        val tomorrow = rest.filter { it.dueAt != null && it.dueAt.toLocalDate() == today.plusDays(1) }
+        val later = rest.filter { it.dueAt != null && it.dueAt.toLocalDate() > today.plusDays(1) }
+        val someday = rest.filter { it.dueAt == null }
+        listOf(
+            Section("overdue", "Overdue", overdue, scheme.error),
+            Section("today", "Today", dueToday, scheme.primary),
+            Section("tomorrow", "Tomorrow", tomorrow, Marigold),
+            Section("later", "Coming up", later, scheme.tertiary),
+            Section("someday", "Anytime", someday, scheme.secondary),
+        ).filter { it.items.isNotEmpty() }
+    }
+}
+
+@Composable
+fun HomeScreen(
+    items: List<Item>,
+    lists: List<TaskList>,
+    now: Long,
+    onToggle: (Item) -> Unit,
+    onOpen: (Item) -> Unit,
+    onDelete: (Item) -> Unit,
+    onClearCompleted: () -> Unit,
+) {
+    val listById = remember(lists) { lists.associateBy { it.id } }
+    val sections = buildSections(items, now)
+    val completed = remember(items) { items.filter { it.done }.sortedByDescending { it.completedAt ?: 0L } }
+    var showCompleted by rememberSaveable { mutableStateOf(false) }
+
+    LazyColumn(
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 120.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item(key = "header") { Header(items, now) }
+        item(key = "notify") { NotificationPrompt() }
+
+        if (sections.isEmpty()) {
+            item(key = "empty") {
+                EmptyState(
+                    title = if (completed.isEmpty()) "A clean slate" else "All clear",
+                    body = if (completed.isEmpty())
+                        "Tap New nudge and just type naturally, like “Call mum tomorrow at 6pm”."
+                    else "Nothing waiting on you. Enjoy it."
+                )
+            }
+        }
+
+        sections.forEach { section ->
+            item(key = "h_${section.key}") {
+                SectionHeader(section.title, section.items.size, section.tone, Modifier.animateItem())
+            }
+            items(section.items, key = { it.id }) { item ->
+                ItemRow(
+                    item = item,
+                    list = item.listId?.let { listById[it] },
+                    now = now,
+                    onToggle = onToggle,
+                    onOpen = onOpen,
+                    onDelete = onDelete,
+                    modifier = Modifier.animateItem()
+                )
+            }
+        }
+
+        if (completed.isNotEmpty()) {
+            item(key = "h_done") {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 14.dp).animateItem(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(onClick = { showCompleted = !showCompleted }) {
+                        Text("Completed · ${completed.size}")
+                        Spacer(Modifier.width(4.dp))
+                        Icon(
+                            if (showCompleted) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = null, modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
+                    AnimatedVisibility(showCompleted) {
+                        TextButton(onClick = onClearCompleted) { Text("Clear all") }
+                    }
+                }
+            }
+            if (showCompleted) {
+                items(completed, key = { it.id }) { item ->
+                    ItemRow(
+                        item = item,
+                        list = item.listId?.let { listById[it] },
+                        now = now,
+                        onToggle = onToggle,
+                        onOpen = onOpen,
+                        onDelete = onDelete,
+                        modifier = Modifier.animateItem()
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Header(items: List<Item>, now: Long) {
+    val today = LocalDate.now()
+    val dueToday = items.count { !it.done && it.dueAt != null && it.dueAt.toLocalDate() <= today }
+    val doneToday = items.count { it.done && it.completedAt != null && it.completedAt.toLocalDate() == today }
+    val total = dueToday + doneToday
+
+    Column(Modifier.padding(top = 12.dp, bottom = 4.dp)) {
+        Text(
+            DateText.headerDate(now),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(DateText.greeting(now), style = MaterialTheme.typography.displaySmall)
+
+        if (total > 0) {
+            Spacer(Modifier.height(20.dp))
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(contentAlignment = Alignment.Center) {
+                        ProgressRing(
+                            fraction = if (total == 0) 0f else doneToday.toFloat() / total,
+                            modifier = Modifier.size(54.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            track = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                        )
+                        Text(
+                            "$doneToday",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                    Spacer(Modifier.width(16.dp))
+                    Column {
+                        Text(
+                            "$doneToday of $total done today",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                        Text(
+                            encouragement(dueToday, doneToday),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun encouragement(left: Int, done: Int): String = when {
+    left == 0 -> "Everything's handled. Nicely done."
+    done == 0 && left == 1 -> "Just one thing on the list."
+    done == 0 -> "$left things lined up. One at a time."
+    left == 1 -> "One to go. Nearly there."
+    else -> "$left to go. You've got momentum."
+}
+
+@Composable
+private fun NotificationPrompt() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+    val context = LocalContext.current
+    var granted by remember { mutableStateOf(Notifications.canPost(context)) }
+    var asked by rememberSaveable { mutableStateOf(false) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { granted = Notifications.canPost(context) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        granted = it
+        asked = true
+    }
+    AnimatedVisibility(visible = !granted) {
+        Surface(
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.tertiaryContainer,
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+        ) {
+            Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Rounded.NotificationsActive, null,
+                    tint = MaterialTheme.colorScheme.onTertiaryContainer
+                )
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "Let Nudge nudge you",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onTertiaryContainer
+                    )
+                    Text(
+                        "Turn on notifications so reminders reach you on time.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f)
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                FilledTonalButton(onClick = {
+                    if (asked) {
+                        context.startActivity(
+                            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                        )
+                    } else {
+                        launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                }) { Text("Turn on") }
+            }
+        }
+    }
+}
