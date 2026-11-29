@@ -34,7 +34,7 @@ class SkyGalleryTest {
 
     @Test
     fun skyThroughTheDay() {
-        val times = listOf(6 * 60 + 30, 9 * 60, 13 * 60, 17 * 60 + 30, 19 * 60 + 40, 23 * 60 + 30)
+        val times = listOf(7 * 60 + 50, 9 * 60 + 30, 12 * 60, 14 * 60 + 45, 16 * 60 + 5, 22 * 60)
         rule.setContent {
             NudgeTheme(Settings(theme = 2)) {
                 Column(
