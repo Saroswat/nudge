@@ -3,6 +3,9 @@ package com.saroswatroy.nudge
 import android.graphics.Bitmap
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -58,7 +61,9 @@ class SmokeTest {
         rule.waitForIdle()
 
         rule.onNodeWithText("Call mum", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Buy oat milk"))
         rule.onNodeWithText("Buy oat milk", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Call mum"))
         shot("03_today_with_items")
 
         rule.onNodeWithText("Call mum", useUnmergedTree = true).performClick()
