@@ -62,10 +62,4 @@ jobs:
           overwrite_files: true
           name: Nudge ${{ env.VERSION_NAME }}
           files: Nudge-*.apk
-          body: |
-            **Install on Android**
-            1. Download `Nudge-${{ env.VERSION_NAME }}.apk` below on your phone.
-            2. Open it. If asked, allow your browser or Files app to install apps.
-            3. Open Nudge and turn on notifications.
-
-            Everything stays on your phone. No account needed.
+          body_path: RELEASE_NOTES.md

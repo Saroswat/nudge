@@ -14,12 +14,16 @@ Grab the latest `.apk` from **[Releases](../../releases/latest)**, open it on yo
 
 ## What it does
 
-- **Natural-language entry.** Dates, times and repeats are picked out as you type, and shown back to you before you save.
-- **Reminders that actually arrive.** Exact alarms, notification actions for *Done*, *In 10 min* and *In 1 hour*, and they survive restarts.
-- **Repeats.** Daily, weekdays, weekly, monthly, yearly. Ticking one off rolls it to the next time.
-- **Lists.** Colour and emoji for each, a tidy grid to jump between them.
-- **Swipe to finish, swipe to delete** — with undo.
-- **Home-screen widget** showing what's due today, tick-off right from the widget.
+- **Natural-language entry.** Dates, times and repeats are picked out as you type, or as you speak, and shown back to you before you save.
+- **Reminders that actually arrive.** Exact alarms that survive restarts, with *Done*, *In 10 min* and *Snooze…* right on the notification.
+- **Keep nudging.** Important reminders keep alerting until you deal with them.
+- **Morning summary.** A gentle look at your day, only when something is due.
+- **Repeats your way.** Daily, weekdays, weekly, monthly, yearly, every N days or weeks, chosen weekdays, or the last day of the month.
+- **Checklists** inside any reminder.
+- **Streaks** for the things you repeat.
+- **Lists, week view and search.** Colour and emoji for each list, the next seven days at a glance, and instant search.
+- **Share to Nudge** from any app, plus an app-icon shortcut and a home-screen widget with quick add.
+- **Swipe to finish, swipe to delete.** Undo is always available.
 - **Backup and restore** to a single file you keep.
 - **Light, dark, or Material You.**
 
