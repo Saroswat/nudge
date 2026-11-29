@@ -106,7 +106,10 @@ private fun snoozeOptions(now: ZonedDateTime = ZonedDateTime.now()): List<Snooze
     }
     out += SnoozeOption("Tomorrow morning", Icons.Rounded.WbSunny, clean.plusDays(1).withHour(9).withMinute(0).millis())
     val monday = nextDay(now.toLocalDate(), DayOfWeek.MONDAY, includeToday = false)
-    out += SnoozeOption("Next week", Icons.Rounded.DateRange, monday.atTime(9, 0).atZone(now.zone).millis())
+    // On Sundays "next week" is tomorrow morning, which is already offered.
+    if (monday != now.toLocalDate().plusDays(1)) {
+        out += SnoozeOption("Next week", Icons.Rounded.DateRange, monday.atTime(9, 0).atZone(now.zone).millis())
+    }
     return out
 }
 

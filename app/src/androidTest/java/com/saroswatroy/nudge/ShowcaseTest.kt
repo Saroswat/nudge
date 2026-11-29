@@ -153,8 +153,12 @@ class ShowcaseTest {
         rule.waitForIdle()
         rule.onNode(hasContentDescription("Search")).performClick()
         rule.waitForIdle()
+        Thread.sleep(800)
+        rule.onNode(hasSetTextAction()).performClick()
         rule.onNode(hasSetTextAction()).performTextInput("lis")
-        Thread.sleep(600)
+        rule.waitUntil(5_000) {
+            rule.onAllNodes(hasText("Pack for Lisbon"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
         shot("09_search")
         device.pressBack()
         rule.waitForIdle()

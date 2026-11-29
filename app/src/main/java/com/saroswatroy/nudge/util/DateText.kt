@@ -66,7 +66,9 @@ fun quickTimes(now: ZonedDateTime = ZonedDateTime.now()): List<QuickTime> {
         out += QuickTime("This weekend", sat.atTime(10, 0).atZone(now.zone).millis())
     }
     val mon = nextDay(now.toLocalDate(), DayOfWeek.MONDAY, includeToday = false)
-    out += QuickTime("Next week", mon.atTime(9, 0).atZone(now.zone).millis())
+    if (mon != now.toLocalDate().plusDays(1)) {
+        out += QuickTime("Next week", mon.atTime(9, 0).atZone(now.zone).millis())
+    }
     return out
 }
 
