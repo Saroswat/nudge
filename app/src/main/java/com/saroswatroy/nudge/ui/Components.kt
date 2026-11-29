@@ -305,12 +305,12 @@ fun SunIllustration(modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun EmptyState(title: String, body: String, modifier: Modifier = Modifier) {
+fun EmptyState(title: String, body: String, modifier: Modifier = Modifier, minuteOfDay: Int = currentMinuteOfDay()) {
     Column(
         modifier.fillMaxWidth().padding(vertical = 36.dp, horizontal = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        SunIllustration(Modifier.size(140.dp))
+        SkyIllustration(minuteOfDay, Modifier.size(150.dp))
         Spacer(Modifier.height(12.dp))
         Text(title, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
         Spacer(Modifier.height(8.dp))

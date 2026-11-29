@@ -30,7 +30,7 @@ adb shell am broadcast -a com.android.systemui.demo -e command notifications -e 
 adb shell am broadcast -a com.android.systemui.demo -e command status -e volume hide -e bluetooth hide -e location hide -e alarm hide -e sync hide -e tty hide -e eri hide -e mute hide -e speakerphone hide -e zen hide
 sleep 3
 
-adb shell am instrument -w -e class "$PKG.ShowcaseTest" "$PKG.test/androidx.test.runner.AndroidJUnitRunner" | tee "$OUT/instrument.txt"
+adb shell am instrument -w -e class "$PKG.ShowcaseTest,$PKG.SkyGalleryTest" "$PKG.test/androidx.test.runner.AndroidJUnitRunner" | tee "$OUT/instrument.txt"
 
 for f in $(adb shell run-as "$PKG" ls files/showcase 2>/dev/null | tr -d '\r'); do
   adb exec-out run-as "$PKG" cat "files/showcase/$f" > "$OUT/$f"

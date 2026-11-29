@@ -135,12 +135,20 @@ fun HomeScreen(
             }
         } else if (sections.isEmpty()) {
             item(key = "empty") {
-                EmptyState(
-                    title = if (completed.isEmpty()) "A clean slate" else "All clear",
-                    body = if (completed.isEmpty())
-                        "Tap New nudge and just type naturally, like “Call mum tomorrow at 6pm”."
-                    else "Nothing waiting on you. Enjoy it."
-                )
+                val minute = java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.systemDefault()).toLocalTime()
+                    .let { it.hour * 60 + it.minute }
+                val fresh = completed.isEmpty()
+                val (title, body) = when (phaseOf(minute)) {
+                    DayPhase.Dawn -> (if (fresh) "A fresh start" else "All clear") to
+                        (if (fresh) "Tap New nudge and just type naturally, like “Call mum tomorrow at 6pm”." else "Nothing waiting on you this morning.")
+                    DayPhase.Day -> (if (fresh) "A clean slate" else "All clear") to
+                        (if (fresh) "Tap New nudge and just type naturally, like “Call mum tomorrow at 6pm”." else "Nothing waiting on you. Enjoy it.")
+                    DayPhase.Evening -> (if (fresh) "A quiet evening" else "All done for today") to
+                        (if (fresh) "Tap New nudge and just type naturally, like “Gym tomorrow at 7am”." else "Nothing left for today. Time to switch off.")
+                    DayPhase.Night -> "Rest easy" to
+                        (if (fresh) "Nothing to remember right now. Add something for tomorrow, like “Dentist at 9am”." else "Nothing due. Tomorrow's a fresh start.")
+                }
+                EmptyState(title = title, body = body, minuteOfDay = minute)
             }
         }
 

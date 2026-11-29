@@ -6,7 +6,7 @@ on:
     branches: [main]
     paths:
       - "app/src/main/**"
-      - "app/src/androidTest/**/ShowcaseTest.kt"
+      - "app/src/androidTest/**"
       - "scripts/showcase.sh"
       - ".github/workflows/showcase.yml"
 
