@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_add"
+        android:shortcutId="new_nudge"
+        android:shortcutLongLabel="@string/shortcut_new_long"
+        android:shortcutShortLabel="@string/shortcut_new_short">
+        <intent
+            android:action="com.saroswatroy.nudge.NEW"
+            android:targetClass="com.saroswatroy.nudge.MainActivity"
+            android:targetPackage="com.saroswatroy.nudge" />
+    </shortcut>
+</shortcuts>

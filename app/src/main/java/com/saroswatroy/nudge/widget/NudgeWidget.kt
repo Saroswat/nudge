@@ -35,7 +35,9 @@ import androidx.glance.material3.ColorProviders
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
+import com.saroswatroy.nudge.ACTION_NEW_NUDGE
 import com.saroswatroy.nudge.MainActivity
+import androidx.glance.appwidget.action.actionStartActivity
 import com.saroswatroy.nudge.app
 import com.saroswatroy.nudge.ui.theme.DarkColors
 import com.saroswatroy.nudge.ui.theme.LightColors
@@ -69,6 +71,10 @@ class NudgeWidget : GlanceAppWidget() {
 
 @Composable
 private fun Content(rows: List<WidgetRow>) {
+    val context = androidx.glance.LocalContext.current
+    val newNudgeIntent = android.content.Intent(context, MainActivity::class.java)
+        .setAction(ACTION_NEW_NUDGE)
+        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP)
     Column(
         GlanceModifier
             .fillMaxSize()
@@ -90,6 +96,20 @@ private fun Content(rows: List<WidgetRow>) {
                 if (rows.isEmpty()) "" else "${rows.size} left",
                 style = TextStyle(color = GlanceTheme.colors.primary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
             )
+            Spacer(GlanceModifier.width(10.dp))
+            Box(
+                GlanceModifier
+                    .size(34.dp)
+                    .cornerRadius(17.dp)
+                    .background(GlanceTheme.colors.primary)
+                    .clickable(actionStartActivity(newNudgeIntent)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    "+",
+                    style = TextStyle(color = GlanceTheme.colors.onPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                )
+            }
         }
         Spacer(GlanceModifier.height(10.dp))
         if (rows.isEmpty()) {

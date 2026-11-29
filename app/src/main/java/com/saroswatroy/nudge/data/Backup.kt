@@ -37,6 +37,10 @@ object Backup {
                         .put("done", it.done)
                         .put("completedAt", it.completedAt ?: JSONObject.NULL)
                         .put("createdAt", it.createdAt)
+                        .put("repeatInterval", it.repeatInterval)
+                        .put("repeatDays", it.repeatDays)
+                        .put("streak", it.streak)
+                        .put("checklist", Converters().fromSteps(it.checklist))
                 )
             }
         })
@@ -74,6 +78,10 @@ object Backup {
                 done = o.optBoolean("done", false),
                 completedAt = o.longOrNull("completedAt"),
                 createdAt = o.optLong("createdAt", System.currentTimeMillis()),
+                repeatInterval = o.optInt("repeatInterval", 1).coerceAtLeast(1),
+                repeatDays = o.optInt("repeatDays", 0),
+                streak = o.optInt("streak", 0),
+                checklist = stepsFromJson(o.optString("checklist", "")),
             )
         }
         return lists to items

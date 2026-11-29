@@ -27,6 +27,12 @@ import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import com.saroswatroy.nudge.util.DateText
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material3.AlertDialog
@@ -79,6 +85,7 @@ fun SettingsScreen(settings: Settings, vm: MainViewModel, snackbar: SnackbarHost
     val scope = rememberCoroutineScope()
     var pendingImport by remember { mutableStateOf<String?>(null) }
     var confirmClear by remember { mutableStateOf(false) }
+    var pickingSummaryTime by remember { mutableStateOf(false) }
 
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -148,6 +155,28 @@ fun SettingsScreen(settings: Settings, vm: MainViewModel, snackbar: SnackbarHost
         }
 
         Group("Notifications") {
+            SwitchRow(
+                Icons.Rounded.NotificationsActive,
+                "Keep nudging",
+                "Important reminders alert again every 5 minutes until done, for up to an hour",
+                settings.keepNudging
+            ) { vm.setKeepNudging(it) }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            SwitchRow(
+                Icons.Rounded.WbSunny,
+                "Morning summary",
+                "A short look at your day, only when something is due",
+                settings.summaryEnabled
+            ) { vm.setSummary(it, settings.summaryMinutes) }
+            if (settings.summaryEnabled) {
+                ActionRow(
+                    Icons.Rounded.Schedule,
+                    "Summary time",
+                    DateText.time(context, java.time.LocalDate.now().atStartOfDay(java.time.ZoneId.systemDefault())
+                        .plusMinutes(settings.summaryMinutes.toLong()).toInstant().toEpochMilli())
+                ) { pickingSummaryTime = true }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
             ActionRow(Icons.Rounded.Notifications, "Notification settings", "Sound, vibration and lock screen") {
                 context.startActivity(
                     Intent(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS)
@@ -243,6 +272,17 @@ fun SettingsScreen(settings: Settings, vm: MainViewModel, snackbar: SnackbarHost
         )
     }
 
+    if (pickingSummaryTime) {
+        TimeOfDayPicker(
+            initialMinutes = settings.summaryMinutes,
+            onPicked = {
+                pickingSummaryTime = false
+                vm.setSummary(true, it)
+            },
+            onDismiss = { pickingSummaryTime = false }
+        )
+    }
+
     if (confirmClear) {
         AlertDialog(
             onDismissRequest = { confirmClear = false },
@@ -321,5 +361,25 @@ private fun ReliabilityRows() {
         ActionRow(Icons.Rounded.AlarmOn, "Exact timing is off", "Tap to allow alarms at the exact minute") {
             Reliability.openExactAlarmSettings(context)
         }
+    }
+}
+
+@Composable
+private fun SwitchRow(icon: ImageVector, title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
+            .padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        RowIcon(icon)
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Spacer(Modifier.width(12.dp))
+        Switch(checked = checked, onCheckedChange = null)
     }
 }

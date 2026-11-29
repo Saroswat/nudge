@@ -5,4 +5,7 @@
     <string name="channel_description">Alerts for the things you asked Nudge to remember</string>
     <string name="widget_name">Nudge · Today</string>
     <string name="widget_description">What\'s due today, at a glance</string>
+    <string name="share_label">Remind me with Nudge</string>
+    <string name="shortcut_new_short">New nudge</string>
+    <string name="shortcut_new_long">New reminder</string>
 </resources>

@@ -3,6 +3,9 @@ package com.saroswatroy.nudge
 import com.saroswatroy.nudge.data.Repeat
 import com.saroswatroy.nudge.util.NaturalParser
 import com.saroswatroy.nudge.util.Recurrence
+import com.saroswatroy.nudge.util.Rule
+import com.saroswatroy.nudge.util.dayBit
+import java.time.DayOfWeek
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -82,5 +85,74 @@ class NaturalParserTest {
         } finally {
             TimeZone.setDefault(previous)
         }
+    }
+
+    @Test fun everyOtherFriday() {
+        val r = NaturalParser.parse("Bins out every other friday at 7pm", now)
+        assertEquals("Bins out", r.title)
+        assertEquals(Repeat.WEEKLY, r.repeat)
+        assertEquals(2, r.interval)
+        assertEquals(at(2026, 12, 4, 19), r.dueAt)
+    }
+
+    @Test fun severalWeekdays() {
+        val r = NaturalParser.parse("Gym every mon, wed and fri at 7am", now)
+        assertEquals("Gym", r.title)
+        assertEquals(Repeat.WEEKLY, r.repeat)
+        assertEquals(dayBit(DayOfWeek.MONDAY) or dayBit(DayOfWeek.WEDNESDAY) or dayBit(DayOfWeek.FRIDAY), r.days)
+        assertEquals(at(2026, 11, 30, 7), r.dueAt)
+    }
+
+    @Test fun lastDayOfMonth() {
+        val r = NaturalParser.parse("Pay rent on the last day of every month", now)
+        assertEquals("Pay rent", r.title)
+        assertEquals(Repeat.MONTHLY_LAST, r.repeat)
+        assertEquals(at(2026, 11, 30, 9), r.dueAt)
+    }
+
+    @Test fun everyThreeMonthsStartsTomorrow() {
+        val r = NaturalParser.parse("Change the water filter every 3 months", now)
+        assertEquals("Change the water filter", r.title)
+        assertEquals(Repeat.MONTHLY, r.repeat)
+        assertEquals(3, r.interval)
+        assertEquals(at(2026, 11, 29, 9), r.dueAt)
+    }
+
+    @Test fun weeklyDaysRecurrence() {
+        withLondon {
+            val rule = Rule(Repeat.WEEKLY, 1, dayBit(DayOfWeek.MONDAY) or dayBit(DayOfWeek.WEDNESDAY) or dayBit(DayOfWeek.FRIDAY))
+            assertEquals(at(2026, 12, 2, 7), Recurrence.next(at(2026, 11, 30, 7), rule, at(2026, 11, 30, 7)))
+            assertEquals(at(2026, 12, 7, 7), Recurrence.next(at(2026, 12, 4, 7), rule, at(2026, 12, 4, 7)))
+        }
+    }
+
+    @Test fun everyTwoWeeksOnMondayAndThursday() {
+        withLondon {
+            val rule = Rule(Repeat.WEEKLY, 2, dayBit(DayOfWeek.MONDAY) or dayBit(DayOfWeek.THURSDAY))
+            assertEquals(at(2026, 12, 3, 9), Recurrence.next(at(2026, 11, 30, 9), rule, at(2026, 11, 30, 9)))
+            assertEquals(at(2026, 12, 14, 9), Recurrence.next(at(2026, 12, 3, 9), rule, at(2026, 12, 3, 9)))
+        }
+    }
+
+    @Test fun streakStepsCountMissedOccurrences() {
+        withLondon {
+            val daily = Rule(Repeat.DAILY)
+            // Due this morning, done this afternoon: one step, the streak continues.
+            assertEquals(1, Recurrence.nextWithSteps(at(2026, 11, 28, 9), daily, at(2026, 11, 28, 15, 30)).second)
+            // Due yesterday and missed: two steps, the streak restarts.
+            assertEquals(2, Recurrence.nextWithSteps(at(2026, 11, 27, 9), daily, at(2026, 11, 28, 15, 30)).second)
+        }
+    }
+
+    @Test fun describesRules() {
+        assertEquals("Every 2 weeks", Recurrence.describe(Rule(Repeat.WEEKLY, 2)))
+        assertEquals("Last day of month", Recurrence.describe(Rule(Repeat.MONTHLY_LAST)))
+        assertEquals("Every 3 days", Recurrence.describe(Rule(Repeat.DAILY, 3)))
+    }
+
+    private fun withLondon(block: () -> Unit) {
+        val previous = TimeZone.getDefault()
+        TimeZone.setDefault(TimeZone.getTimeZone(zone))
+        try { block() } finally { TimeZone.setDefault(previous) }
     }
 }

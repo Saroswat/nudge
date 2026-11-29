@@ -48,6 +48,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import com.saroswatroy.nudge.Incoming
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.saroswatroy.nudge.MainViewModel
@@ -61,10 +66,17 @@ enum class Tab(val label: String, val selected: ImageVector, val idle: ImageVect
     Settings("Settings", Icons.Rounded.Tune, Icons.Outlined.Tune),
 }
 
-data class EditRequest(val item: Item?, val presetList: Long?)
+data class EditRequest(
+    val item: Item?,
+    val presetList: Long?,
+    val initialTitle: String = "",
+    val initialNotes: String = "",
+)
+
+private val StreakMilestones = setOf(3, 7, 14, 21, 30, 50, 75, 100, 150, 200, 365)
 
 @Composable
-fun NudgeRoot(vm: MainViewModel) {
+fun NudgeRoot(vm: MainViewModel, incoming: Incoming? = null, onIncomingHandled: () -> Unit = {}) {
     val items by vm.items.collectAsStateWithLifecycle()
     val lists by vm.lists.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
@@ -82,10 +94,55 @@ fun NudgeRoot(vm: MainViewModel) {
         }
     }
 
-    BackHandler(enabled = openListId != null) { openListId = null }
-    BackHandler(enabled = openListId == null && tab != Tab.Today) { tab = Tab.Today }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var celebrating by remember { mutableStateOf(false) }
+    var justCompleted by remember { mutableStateOf(false) }
+    val haptic = LocalHapticFeedback.current
 
-    val onToggle: (Item) -> Unit = { vm.setDone(it, !it.done) }
+    LaunchedEffect(incoming) {
+        val request = incoming ?: return@LaunchedEffect
+        tab = Tab.Today
+        openListId = null
+        searching = false
+        editing = EditRequest(null, null, request.title, request.notes)
+        onIncomingHandled()
+    }
+
+    // Celebrate when the last thing due today gets ticked off.
+    val openDueToday = remember(items, now) {
+        val zone = java.time.ZoneId.systemDefault()
+        val end = java.time.LocalDate.now(zone).plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        items.count { !it.done && it.dueAt != null && it.dueAt < end }
+    }
+    var previousDue by remember { mutableIntStateOf(-1) }
+    LaunchedEffect(openDueToday) {
+        if (previousDue > 0 && openDueToday == 0 && justCompleted) {
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            celebrating = true
+            launch {
+                snackbar.currentSnackbarData?.dismiss()
+                snackbar.showSnackbar("Day cleared. Everything for today is done.")
+            }
+        }
+        previousDue = openDueToday
+        justCompleted = false
+    }
+
+    BackHandler(enabled = searching) { searching = false }
+    BackHandler(enabled = !searching && openListId != null) { openListId = null }
+    BackHandler(enabled = !searching && openListId == null && tab != Tab.Today) { tab = Tab.Today }
+
+    val onToggle: (Item) -> Unit = { item ->
+        val completing = !item.done
+        if (completing) justCompleted = true
+        scope.launch {
+            val streak = vm.setDone(item, completing)
+            if (completing && streak in StreakMilestones) {
+                snackbar.currentSnackbarData?.dismiss()
+                snackbar.showSnackbar("$streak in a row for “${item.title}”. Keep it going.")
+            }
+        }
+    }
     val onOpen: (Item) -> Unit = { editing = EditRequest(it, null) }
     val onDelete: (Item) -> Unit = { item ->
         vm.delete(item)
@@ -101,11 +158,12 @@ fun NudgeRoot(vm: MainViewModel) {
     }
 
     val openList = lists.firstOrNull { it.id == openListId }
-    val showFab = openList != null || tab != Tab.Settings
+    val showFab = !searching && (openList != null || tab != Tab.Settings)
     val config = LocalConfiguration.current
     val wide = config.screenWidthDp >= 840 || config.screenWidthDp > config.screenHeightDp
     val useRail = wide && openList == null
 
+    Box(Modifier.fillMaxSize()) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbar) },
@@ -161,9 +219,19 @@ fun NudgeRoot(vm: MainViewModel) {
                 }
             }
         Box(Modifier.weight(1f).fillMaxHeight()) {
-            val screen: Any = openList?.id ?: tab
+            val screen: Any = if (searching) "search" else openList?.id ?: tab
             Crossfade(targetState = screen, label = "screen") { target ->
                 when {
+                    target == "search" -> SearchScreen(
+                        vm = vm,
+                        lists = lists,
+                        items = items,
+                        now = now,
+                        onBack = { searching = false },
+                        onToggle = onToggle,
+                        onOpen = onOpen,
+                        onDelete = onDelete,
+                    )
                     target is Long && openList != null -> ListDetailScreen(
                         list = openList,
                         items = items.filter { it.listId == openList.id },
@@ -199,11 +267,14 @@ fun NudgeRoot(vm: MainViewModel) {
                         onClearCompleted = vm::clearCompleted,
                         batteryTipDismissed = settings.batteryTipDismissed,
                         onDismissBatteryTip = vm::dismissBatteryTip,
+                        onSearch = { searching = true },
                     )
                 }
             }
         }
         }
+    }
+    if (celebrating) Celebration(onFinished = { celebrating = false })
     }
 
     editing?.let { request ->

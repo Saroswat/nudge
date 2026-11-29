@@ -1,6 +1,7 @@
 package com.saroswatroy.nudge.data
 
 import android.content.Context
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Delete
@@ -16,6 +17,7 @@ import androidx.room.Transaction
 import androidx.room.TypeConverter
 import androidx.room.TypeConverters
 import androidx.room.Update
+import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
@@ -26,7 +28,11 @@ enum class Repeat(val label: String) {
     WEEKLY("Weekly"),
     MONTHLY("Monthly"),
     YEARLY("Yearly"),
+    MONTHLY_LAST("Last day of month"),
 }
+
+/** One step in a reminder's checklist. */
+data class Step(val text: String, val done: Boolean = false)
 
 @Entity(tableName = "lists")
 data class TaskList(
@@ -49,9 +55,25 @@ data class Item(
     val done: Boolean = false,
     val completedAt: Long? = null,
     val createdAt: Long = System.currentTimeMillis(),
+    /** Every N days/weeks/months/years. */
+    @ColumnInfo(defaultValue = "1") val repeatInterval: Int = 1,
+    /** For weekly repeats: bit 0 = Monday ... bit 6 = Sunday. 0 = the due date's own weekday. */
+    @ColumnInfo(defaultValue = "0") val repeatDays: Int = 0,
+    @ColumnInfo(defaultValue = "''") val checklist: List<Step> = emptyList(),
+    /** Occurrences of a repeating reminder completed in a row. */
+    @ColumnInfo(defaultValue = "0") val streak: Int = 0,
 )
 
 class Converters {
+    @TypeConverter
+    fun fromSteps(steps: List<Step>): String =
+        if (steps.isEmpty()) "" else org.json.JSONArray().apply {
+            steps.forEach { put(org.json.JSONObject().put("t", it.text).put("d", it.done)) }
+        }.toString()
+
+    @TypeConverter
+    fun toSteps(s: String): List<Step> = stepsFromJson(s)
+
     @TypeConverter
     fun fromRepeat(r: Repeat): String = r.name
 
@@ -130,7 +152,27 @@ abstract class NudgeDao {
     }
 }
 
-@Database(entities = [Item::class, TaskList::class], version = 1, exportSchema = false)
+fun stepsFromJson(s: String?): List<Step> {
+    if (s.isNullOrBlank()) return emptyList()
+    return runCatching {
+        val arr = org.json.JSONArray(s)
+        (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            Step(o.optString("t", ""), o.optBoolean("d", false))
+        }
+    }.getOrDefault(emptyList())
+}
+
+val MIGRATION_1_2 = object : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE items ADD COLUMN repeatInterval INTEGER NOT NULL DEFAULT 1")
+        db.execSQL("ALTER TABLE items ADD COLUMN repeatDays INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE items ADD COLUMN checklist TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE items ADD COLUMN streak INTEGER NOT NULL DEFAULT 0")
+    }
+}
+
+@Database(entities = [Item::class, TaskList::class], version = 2, exportSchema = false)
 @TypeConverters(Converters::class)
 abstract class NudgeDb : RoomDatabase() {
     abstract fun dao(): NudgeDao
@@ -138,6 +180,7 @@ abstract class NudgeDb : RoomDatabase() {
     companion object {
         fun create(context: Context): NudgeDb =
             Room.databaseBuilder(context, NudgeDb::class.java, "nudge.db")
+                .addMigrations(MIGRATION_1_2)
                 .addCallback(object : RoomDatabase.Callback() {
                     override fun onCreate(db: SupportSQLiteDatabase) {
                         val seed = listOf(

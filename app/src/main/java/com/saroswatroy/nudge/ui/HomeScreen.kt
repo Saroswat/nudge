@@ -26,6 +26,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -89,9 +91,18 @@ fun HomeScreen(
     onClearCompleted: () -> Unit,
     batteryTipDismissed: Boolean,
     onDismissBatteryTip: () -> Unit,
+    onSearch: () -> Unit = {},
 ) {
     val listById = remember(lists) { lists.associateBy { it.id } }
-    val sections = buildSections(items, now)
+    var selectedDayText by rememberSaveable { mutableStateOf<String?>(null) }
+    val selectedDay = selectedDayText?.let { LocalDate.parse(it) }?.takeIf { !it.isBefore(LocalDate.now()) }
+    val allSections = buildSections(items, now)
+    val dayTone = MaterialTheme.colorScheme.primary
+    val sections = if (selectedDay == null) allSections else remember(items, selectedDay, dayTone) {
+        val forDay = items.filter { !it.done && it.dueAt != null && it.dueAt.toLocalDate() == selectedDay }.sortedBy { it.dueAt }
+        val title = selectedDay.format(java.time.format.DateTimeFormatter.ofPattern("EEEE d MMMM", java.util.Locale.getDefault()))
+        listOf(Section("day", title, forDay, dayTone))
+    }
     val completed = remember(items) { items.filter { it.done }.sortedByDescending { it.completedAt ?: 0L } }
     var showCompleted by rememberSaveable { mutableStateOf(false) }
 
@@ -101,11 +112,28 @@ fun HomeScreen(
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        item(key = "header") { Header(items, now) }
+        item(key = "header") { Header(items, now, onSearch) }
+        item(key = "week") {
+            WeekStrip(
+                items = items,
+                selected = selectedDay,
+                onSelect = { selectedDayText = it?.toString() },
+                modifier = Modifier.padding(top = 4.dp)
+            )
+        }
         item(key = "notify") { NotificationPrompt() }
         item(key = "reliability") { ReliabilityPrompt(items, batteryTipDismissed, onDismissBatteryTip) }
 
-        if (sections.isEmpty()) {
+        if (selectedDay != null && sections.first().items.isEmpty()) {
+            item(key = "day_empty") {
+                Text(
+                    "Nothing planned for ${selectedDay.format(java.time.format.DateTimeFormatter.ofPattern("EEEE", java.util.Locale.getDefault()))} yet.",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 4.dp, top = 18.dp)
+                )
+            }
+        } else if (sections.isEmpty()) {
             item(key = "empty") {
                 EmptyState(
                     title = if (completed.isEmpty()) "A clean slate" else "All clear",
@@ -116,7 +144,7 @@ fun HomeScreen(
             }
         }
 
-        sections.forEach { section ->
+        sections.filter { it.items.isNotEmpty() }.forEach { section ->
             item(key = "h_${section.key}") {
                 SectionHeader(section.title, section.items.size, section.tone, Modifier.animateItem())
             }
@@ -133,7 +161,7 @@ fun HomeScreen(
             }
         }
 
-        if (completed.isNotEmpty()) {
+        if (completed.isNotEmpty() && selectedDay == null) {
             item(key = "h_done") {
                 Row(
                     Modifier.fillMaxWidth().padding(top = 14.dp).animateItem(),
@@ -172,20 +200,27 @@ fun HomeScreen(
 }
 
 @Composable
-private fun Header(items: List<Item>, now: Long) {
+private fun Header(items: List<Item>, now: Long, onSearch: () -> Unit) {
     val today = LocalDate.now()
     val dueToday = items.count { !it.done && it.dueAt != null && it.dueAt.toLocalDate() <= today }
     val doneToday = items.count { it.done && it.completedAt != null && it.completedAt.toLocalDate() == today }
     val total = dueToday + doneToday
 
     Column(Modifier.padding(top = 12.dp, bottom = 4.dp)) {
-        Text(
-            DateText.headerDate(now),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.primary
-        )
-        Spacer(Modifier.height(6.dp))
-        Text(DateText.greeting(now), style = MaterialTheme.typography.displaySmall)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    DateText.headerDate(now),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(DateText.greeting(now), style = MaterialTheme.typography.displaySmall)
+            }
+            IconButton(onClick = onSearch) {
+                Icon(Icons.Rounded.Search, contentDescription = "Search")
+            }
+        }
 
         if (total > 0) {
             Spacer(Modifier.height(20.dp))

@@ -10,8 +10,15 @@ import java.time.ZonedDateTime
  */
 object NaturalParser {
 
-    data class Result(val title: String, val dueAt: Long?, val repeat: Repeat?) {
+    data class Result(
+        val title: String,
+        val dueAt: Long?,
+        val repeat: Repeat?,
+        val interval: Int = 1,
+        val days: Int = 0,
+    ) {
         val found: Boolean get() = dueAt != null
+        val rule: Rule? get() = repeat?.let { Rule(it, interval, days) }
     }
 
     private val opts = setOf(RegexOption.IGNORE_CASE)
@@ -28,11 +35,18 @@ object NaturalParser {
     )
     private const val FULL_DAY = "monday|tuesday|wednesday|thursday|friday|saturday|sunday"
     private const val ANY_DAY = "$FULL_DAY|mon|tues|tue|wed|thurs|thur|thu|fri|sat|sun"
+    private const val DAY_LIST = "(?:$ANY_DAY)s?(?:(?:\\s*,\\s*and\\s+|\\s*,\\s*|\\s*&\\s*|\\s+and\\s+)(?:$ANY_DAY)s?)*"
 
-    private val reEvery = Regex(
-        "\\bevery\\s+(day|weekday|week|month|year|morning|evening|night|$FULL_DAY)\\b|\\b(daily|weekly|monthly|yearly|annually)\\b",
+    private val reLastDay = Regex(
+        "\\b(?:on\\s+)?(?:the\\s+)?last\\s+day\\s+of\\s+(?:every|each|the)\\s+month\\b|\\bevery\\s+month\\s+on\\s+the\\s+last\\s+day\\b",
         opts
     )
+    private val reEvery = Regex(
+        "\\bevery\\s+(?:(other)\\s+|(\\d{1,2})\\s+)?(days?|weekdays?|weeks?|months?|years?|mornings?|evenings?|nights?|$DAY_LIST)\\b" +
+            "|\\b(daily|weekly|monthly|yearly|annually|fortnightly)\\b",
+        opts
+    )
+    private val reDayWord = Regex("($ANY_DAY)s?\\b", opts)
     private val reIn = Regex(
         "\\bin\\s+(an?|\\d{1,4})\\s*(minutes?|mins?|hours?|hrs?|h|days?|weeks?)\\b",
         opts
@@ -65,22 +79,48 @@ object NaturalParser {
         var defaultHour: Int? = null
         var absolute: ZonedDateTime? = null
 
-        reEvery.find(work)?.let { m ->
-            val word = m.groupValues[1].ifEmpty { m.groupValues[2] }.lowercase()
-            rule = when (word) {
-                "day", "daily" -> Repeat.DAILY
-                "morning" -> { defaultHour = 9; Repeat.DAILY }
-                "evening", "night" -> { defaultHour = 19; Repeat.DAILY }
-                "weekday" -> Repeat.WEEKDAYS
-                "week", "weekly" -> Repeat.WEEKLY
-                "month", "monthly" -> Repeat.MONTHLY
-                "year", "yearly", "annually" -> Repeat.YEARLY
+        var interval = 1
+        var days = 0
+
+        reLastDay.find(work)?.let { m ->
+            rule = Repeat.MONTHLY_LAST
+            date = today.with(java.time.temporal.TemporalAdjusters.lastDayOfMonth())
+            consume(m)
+        }
+
+        if (rule == null) reEvery.find(work)?.let { m ->
+            val n = when {
+                m.groupValues[1].isNotEmpty() -> 2
+                m.groupValues[2].isNotEmpty() -> m.groupValues[2].toInt().coerceIn(1, 99)
+                else -> 1
+            }
+            val word = m.groupValues[3].ifEmpty { m.groupValues[4] }.lowercase()
+            val unit = word.removeSuffix("s")
+            var matched = true
+            when (unit) {
+                "day", "daily" -> rule = Repeat.DAILY
+                "morning" -> { defaultHour = 9; rule = Repeat.DAILY }
+                "evening", "night" -> { defaultHour = 19; rule = Repeat.DAILY }
+                "weekday" -> rule = Repeat.WEEKDAYS
+                "week", "weekly" -> rule = Repeat.WEEKLY
+                "fortnightly" -> { rule = Repeat.WEEKLY; interval = 2 }
+                "month", "monthly" -> rule = Repeat.MONTHLY
+                "year", "yearly", "annually" -> rule = Repeat.YEARLY
                 else -> {
-                    dayNames[word]?.let { date = nextDay(today, it, includeToday = true) }
-                    Repeat.WEEKLY
+                    val found = reDayWord.findAll(word).mapNotNull { dayNames[it.groupValues[1].lowercase()] }.distinct().toList()
+                    if (found.isEmpty()) {
+                        matched = false
+                    } else {
+                        rule = Repeat.WEEKLY
+                        if (found.size > 1) days = found.fold(0) { acc, d -> acc or dayBit(d) }
+                        date = found.map { nextDay(today, it, includeToday = true) }.minOrNull()
+                    }
                 }
             }
-            consume(m)
+            if (matched) {
+                if (unit != "fortnightly") interval = n
+                consume(m)
+            }
         }
 
         reIn.find(work)?.let { m ->
@@ -170,7 +210,16 @@ object NaturalParser {
             val h = hour ?: defaultHour ?: 9
             val mi = if (hour != null) minute else 0
             var z = d.atTime(h, mi).atZone(now.zone)
-            if (date == null && !z.isAfter(now)) z = z.plusDays(1)
+            val r = rule
+            if (!z.isAfter(now)) {
+                if (r != null && date != null) {
+                    z = java.time.Instant.ofEpochMilli(
+                        Recurrence.next(z.millis(), Rule(r, interval, days), now.millis())
+                    ).atZone(now.zone)
+                } else if (date == null) {
+                    z = z.plusDays(1)
+                }
+            }
             if (rule == Repeat.WEEKDAYS) {
                 while (z.dayOfWeek.isWeekend()) z = z.plusDays(1)
             }
@@ -184,6 +233,6 @@ object NaturalParser {
             title = title.replace(reDangling, "").replace(reLeading, "").trim().trimEnd(',', '-', '·', '.').trim()
         }
         if (title.isEmpty()) title = text.trim()
-        return Result(title, due.millis(), rule)
+        return Result(title, due.millis(), rule, interval, days)
     }
 }

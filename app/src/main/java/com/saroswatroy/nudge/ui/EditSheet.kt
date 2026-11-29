@@ -1,6 +1,12 @@
 package com.saroswatroy.nudge.ui
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.speech.RecognizerIntent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,36 +23,37 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Flag
-import androidx.compose.material.icons.rounded.Notes
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.material3.Button
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TimePicker
-import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -56,26 +63,42 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.saroswatroy.nudge.data.Item
 import com.saroswatroy.nudge.data.Repeat
+import com.saroswatroy.nudge.data.Step
 import com.saroswatroy.nudge.data.TaskList
 import com.saroswatroy.nudge.util.DateText
 import com.saroswatroy.nudge.util.NaturalParser
+import com.saroswatroy.nudge.util.Recurrence
+import com.saroswatroy.nudge.util.Rule
+import com.saroswatroy.nudge.util.dayBit
+import com.saroswatroy.nudge.util.has
 import com.saroswatroy.nudge.util.quickTimes
 import kotlinx.coroutines.delay
-import java.time.Instant
-import java.time.LocalDate
-import java.time.LocalTime
-import java.time.ZoneId
-import java.time.ZoneOffset
+import java.time.DayOfWeek
+import java.time.format.TextStyle
+import java.util.Locale
+
+private enum class RepeatUnit(val label: String) { Days("Days"), Weeks("Weeks"), Months("Months"), Years("Years") }
+
+private fun Repeat.unit(): RepeatUnit? = when (this) {
+    Repeat.DAILY -> RepeatUnit.Days
+    Repeat.WEEKLY -> RepeatUnit.Weeks
+    Repeat.MONTHLY, Repeat.MONTHLY_LAST -> RepeatUnit.Months
+    Repeat.YEARLY -> RepeatUnit.Years
+    else -> null
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -90,29 +113,40 @@ fun EditSheet(
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    var title by remember { mutableStateOf(existing?.title ?: "") }
-    var notes by remember { mutableStateOf(existing?.notes ?: "") }
+    var title by remember { mutableStateOf(existing?.title ?: request.initialTitle) }
+    var notes by remember { mutableStateOf(existing?.notes ?: request.initialNotes) }
     var showNotes by remember { mutableStateOf(notes.isNotEmpty()) }
+    var steps by remember { mutableStateOf(existing?.checklist ?: emptyList()) }
+    var focusNewStep by remember { mutableStateOf(false) }
     var manualDue by remember { mutableStateOf(existing?.dueAt) }
     var manualSet by remember { mutableStateOf(existing != null) }
     var repeat by remember { mutableStateOf(existing?.repeat ?: Repeat.NONE) }
+    var interval by remember { mutableIntStateOf(existing?.repeatInterval?.coerceAtLeast(1) ?: 1) }
+    var days by remember { mutableIntStateOf(existing?.repeatDays ?: 0) }
+    var customOpen by remember {
+        mutableStateOf(existing != null && (existing.repeatInterval > 1 || existing.repeatDays != 0 || existing.repeat == Repeat.MONTHLY_LAST))
+    }
     var listId by remember { mutableStateOf(existing?.listId ?: request.presetList) }
     var priority by remember { mutableIntStateOf(existing?.priority ?: 0) }
     var ignoreParse by remember { mutableStateOf(existing != null) }
-    var picker by remember { mutableIntStateOf(0) } // 0 none, 1 date, 2 time
-    var pickedDate by remember { mutableStateOf<LocalDate?>(null) }
+    var picking by remember { mutableStateOf(false) }
 
     val parsed = remember(title) { NaturalParser.parse(title) }
     val useParsed = !ignoreParse && !manualSet && parsed.found
     val due: Long? = if (useParsed) parsed.dueAt else manualDue
-    val rule: Repeat = if (useParsed && parsed.repeat != null) parsed.repeat else repeat
+    val rule: Rule = if (useParsed && parsed.rule != null) parsed.rule!! else Rule(repeat, interval, days)
     val quick = remember { quickTimes() }
 
     /** Once the person touches a manual control, lock in what the parser found. */
     fun adoptParse() {
         if (useParsed) {
             manualDue = parsed.dueAt
-            parsed.repeat?.let { repeat = it }
+            parsed.rule?.let {
+                repeat = it.repeat
+                interval = it.interval
+                days = it.days
+                customOpen = it.interval > 1 || it.days != 0 || it.repeat == Repeat.MONTHLY_LAST
+            }
             title = parsed.title
         }
         manualSet = true
@@ -123,18 +157,38 @@ fun EditSheet(
         val finalTitle = if (useParsed) parsed.title else title.trim()
         val stillPending = due != null && due > System.currentTimeMillis()
         val base = existing ?: Item(title = finalTitle)
+        val rescheduled = existing != null && stillPending && due != existing.dueAt
         onSave(
             base.copy(
                 title = finalTitle,
                 notes = notes.trim(),
                 dueAt = due,
-                repeat = if (due == null) Repeat.NONE else rule,
+                repeat = if (due == null) Repeat.NONE else rule.repeat,
+                repeatInterval = if (due == null) 1 else rule.interval,
+                repeatDays = if (due == null || rule.repeat != Repeat.WEEKLY) 0 else rule.days,
+                streak = if (due == null || rule.repeat == Repeat.NONE) 0 else base.streak,
+                checklist = steps.map { it.copy(text = it.text.trim()) }.filter { it.text.isNotEmpty() },
                 listId = listId,
                 priority = priority,
-                done = if (existing != null && stillPending && due != existing.dueAt) false else base.done,
-                completedAt = if (existing != null && stillPending && due != existing.dueAt) null else base.completedAt,
+                done = if (rescheduled) false else base.done,
+                completedAt = if (rescheduled) null else base.completedAt,
             )
         )
+    }
+
+    val speechAvailable = remember {
+        context.packageManager.queryIntentActivities(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH), 0).isNotEmpty()
+    }
+    val speech = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val heard = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
+        if (!heard.isNullOrEmpty()) {
+            val spoken = heard.replaceFirstChar { it.uppercase() }
+            title = if (title.isBlank()) spoken else "${title.trimEnd()} $heard"
+            if (existing == null) {
+                manualSet = false
+                ignoreParse = false
+            }
+        }
     }
 
     val focus = remember { FocusRequester() }
@@ -175,30 +229,44 @@ fun EditSheet(
             }
             Spacer(Modifier.height(14.dp))
 
-            BasicTextField(
-                value = title,
-                onValueChange = { title = it },
-                textStyle = MaterialTheme.typography.titleLarge.copy(color = MaterialTheme.colorScheme.onSurface),
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                keyboardOptions = KeyboardOptions(
-                    capitalization = KeyboardCapitalization.Sentences,
-                    imeAction = ImeAction.Done
-                ),
-                keyboardActions = KeyboardActions(onDone = { save() }),
-                modifier = Modifier.fillMaxWidth().focusRequester(focus),
-                decorationBox = { inner ->
-                    Box {
-                        if (title.isEmpty()) {
-                            Text(
-                                "What should I remind you about?",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                            )
+            Row(verticalAlignment = Alignment.Top) {
+                BasicTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    textStyle = MaterialTheme.typography.titleLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Sentences,
+                        imeAction = ImeAction.Done
+                    ),
+                    keyboardActions = KeyboardActions(onDone = { save() }),
+                    modifier = Modifier.weight(1f).padding(top = 8.dp).focusRequester(focus),
+                    decorationBox = { inner ->
+                        Box {
+                            if (title.isEmpty()) {
+                                Text(
+                                    "What should I remind you about?",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                )
+                            }
+                            inner()
                         }
-                        inner()
                     }
+                )
+                if (speechAvailable) {
+                    Spacer(Modifier.width(10.dp))
+                    FilledTonalIconButton(onClick = {
+                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                            .putExtra(RecognizerIntent.EXTRA_PROMPT, "What should I remind you about?")
+                        try {
+                            speech.launch(intent)
+                        } catch (_: ActivityNotFoundException) {
+                        }
+                    }) { Icon(Icons.Rounded.Mic, contentDescription = "Speak your reminder") }
                 }
-            )
+            }
 
             AnimatedVisibility(visible = useParsed) {
                 Surface(
@@ -213,7 +281,7 @@ fun EditSheet(
                         )
                         Spacer(Modifier.width(8.dp))
                         val label = parsed.dueAt?.let { DateText.due(context, it) } ?: ""
-                        val rep = parsed.repeat?.let { " · ${it.label}" } ?: ""
+                        val rep = parsed.rule?.let { " · ${Recurrence.describe(it)}" } ?: ""
                         Text(
                             label + rep,
                             style = MaterialTheme.typography.labelLarge,
@@ -226,6 +294,18 @@ fun EditSheet(
                             )
                         }
                     }
+                }
+            }
+
+            if (existing != null && existing.streak >= 2 && existing.repeat != Repeat.NONE) {
+                Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.LocalFireDepartment, null, tint = Color(0xFFE3A23B), modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "${existing.streak} in a row",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
 
@@ -251,25 +331,100 @@ fun EditSheet(
                         }
                     }
                 )
-            } else {
-                TextButton(onClick = { showNotes = true }, contentPadding = PaddingValues(horizontal = 0.dp)) {
-                    Icon(Icons.Rounded.Notes, null, modifier = Modifier.size(18.dp))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                if (!showNotes) {
+                    TextButton(onClick = { showNotes = true }, contentPadding = PaddingValues(horizontal = 0.dp)) {
+                        Icon(Icons.AutoMirrored.Rounded.Notes, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Add a note")
+                    }
+                }
+                if (steps.isEmpty()) {
+                    TextButton(
+                        onClick = { steps = listOf(Step("")); focusNewStep = true },
+                        contentPadding = PaddingValues(horizontal = 0.dp)
+                    ) {
+                        Icon(Icons.Rounded.Checklist, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Add a checklist")
+                    }
+                }
+            }
+
+            if (steps.isNotEmpty()) {
+                Label("Checklist · ${steps.count { it.done }}/${steps.size}")
+                steps.forEachIndexed { i, step ->
+                    val stepFocus = remember(i) { FocusRequester() }
+                    if (focusNewStep && i == steps.lastIndex) {
+                        LaunchedEffect(steps.size) {
+                            delay(80)
+                            runCatching { stepFocus.requestFocus() }
+                            focusNewStep = false
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = step.done,
+                            onCheckedChange = { checked ->
+                                steps = steps.toMutableList().also { it[i] = step.copy(done = checked) }
+                            }
+                        )
+                        BasicTextField(
+                            value = step.text,
+                            onValueChange = { t -> steps = steps.toMutableList().also { it[i] = step.copy(text = t) } },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                color = if (step.done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                                textDecoration = if (step.done) TextDecoration.LineThrough else null
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            keyboardOptions = KeyboardOptions(
+                                capitalization = KeyboardCapitalization.Sentences,
+                                imeAction = ImeAction.Next
+                            ),
+                            keyboardActions = KeyboardActions(onNext = {
+                                if (i == steps.lastIndex && step.text.isNotBlank()) {
+                                    steps = steps + Step("")
+                                    focusNewStep = true
+                                }
+                            }),
+                            modifier = Modifier.weight(1f).focusRequester(stepFocus),
+                            decorationBox = { inner ->
+                                Box {
+                                    if (step.text.isEmpty()) {
+                                        Text(
+                                            "Step ${i + 1}",
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                        )
+                                    }
+                                    inner()
+                                }
+                            }
+                        )
+                        IconButton(onClick = { steps = steps.toMutableList().also { it.removeAt(i) } }) {
+                            Icon(Icons.Rounded.Close, "Remove step", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+                TextButton(
+                    onClick = { steps = steps + Step(""); focusNewStep = true },
+                    contentPadding = PaddingValues(horizontal = 12.dp)
+                ) {
+                    Icon(Icons.Rounded.Add, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Add a note")
+                    Text("Add a step")
                 }
             }
 
             Label("When")
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(quick) { q ->
-                    NudgeChip(
-                        selected = due == q.at,
-                        label = q.label,
-                        onClick = {
-                            adoptParse()
-                            manualDue = q.at
-                        }
-                    )
+                    NudgeChip(selected = due == q.at, label = q.label, onClick = {
+                        adoptParse()
+                        manualDue = q.at
+                    })
                 }
                 item {
                     NudgeChip(
@@ -278,7 +433,7 @@ fun EditSheet(
                         icon = { Icon(Icons.Rounded.CalendarMonth, null, Modifier.size(16.dp)) },
                         onClick = {
                             adoptParse()
-                            picker = 1
+                            picking = true
                         }
                     )
                 }
@@ -288,6 +443,9 @@ fun EditSheet(
                             adoptParse()
                             manualDue = null
                             repeat = Repeat.NONE
+                            interval = 1
+                            days = 0
+                            customOpen = false
                         })
                     }
                 }
@@ -304,13 +462,45 @@ fun EditSheet(
             AnimatedVisibility(visible = due != null) {
                 Column {
                     Label("Repeat")
+                    val presets = listOf(Repeat.NONE, Repeat.DAILY, Repeat.WEEKDAYS, Repeat.WEEKLY, Repeat.MONTHLY, Repeat.YEARLY)
+                    val isCustom = customOpen || rule.interval > 1 || rule.days != 0 || rule.repeat == Repeat.MONTHLY_LAST
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(Repeat.entries) { r ->
-                            NudgeChip(selected = rule == r, label = r.label, onClick = {
+                        items(presets) { r ->
+                            NudgeChip(selected = !isCustom && rule.repeat == r, label = r.label, onClick = {
                                 adoptParse()
                                 repeat = r
+                                interval = 1
+                                days = 0
+                                customOpen = false
                             })
                         }
+                        item {
+                            NudgeChip(selected = isCustom, label = "Custom", onClick = {
+                                adoptParse()
+                                customOpen = true
+                                if (repeat == Repeat.NONE || repeat == Repeat.WEEKDAYS) repeat = Repeat.WEEKLY
+                            })
+                        }
+                    }
+                    AnimatedVisibility(visible = isCustom) {
+                        CustomRepeat(
+                            rule = rule,
+                            onChange = { r ->
+                                adoptParse()
+                                repeat = r.repeat
+                                interval = r.interval
+                                days = r.days
+                                customOpen = true
+                            }
+                        )
+                    }
+                    if (rule.repeat != Repeat.NONE) {
+                        Text(
+                            Recurrence.describe(rule),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 10.dp, start = 4.dp)
+                        )
                     }
                 }
             }
@@ -348,56 +538,89 @@ fun EditSheet(
         }
     }
 
-    if (picker == 1) {
-        val todayUtc = LocalDate.now().atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-        val initial = (due ?: System.currentTimeMillis()).let {
-            Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDate()
-                .atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-        }
-        val dateState = rememberDatePickerState(
-            initialSelectedDateMillis = initial,
-            selectableDates = object : SelectableDates {
-                override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis >= todayUtc
-            }
-        )
-        DatePickerDialog(
-            onDismissRequest = { picker = 0 },
-            confirmButton = {
-                TextButton(onClick = {
-                    pickedDate = dateState.selectedDateMillis?.let {
-                        Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate()
-                    } ?: LocalDate.now()
-                    picker = 2
-                }) { Text("Next") }
+    if (picking) {
+        DateTimePicker(
+            initial = due,
+            onPicked = {
+                manualDue = it
+                manualSet = true
+                picking = false
             },
-            dismissButton = { TextButton(onClick = { picker = 0 }) { Text("Cancel") } }
-        ) {
-            DatePicker(state = dateState)
-        }
+            onDismiss = { picking = false }
+        )
     }
+}
 
-    if (picker == 2) {
-        val start = due?.let { Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalTime() } ?: LocalTime.of(9, 0)
-        val timeState = rememberTimePickerState(
-            initialHour = start.hour,
-            initialMinute = start.minute,
-            is24Hour = android.text.format.DateFormat.is24HourFormat(context)
-        )
-        AlertDialog(
-            onDismissRequest = { picker = 0 },
-            title = { Text("What time?") },
-            text = { TimePicker(state = timeState) },
-            confirmButton = {
-                TextButton(onClick = {
-                    val d = pickedDate ?: LocalDate.now()
-                    manualDue = d.atTime(timeState.hour, timeState.minute)
-                        .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-                    manualSet = true
-                    picker = 0
-                }) { Text("Set") }
-            },
-            dismissButton = { TextButton(onClick = { picker = 0 }) { Text("Cancel") } }
-        )
+@Composable
+private fun CustomRepeat(rule: Rule, onChange: (Rule) -> Unit) {
+    val unit = rule.repeat.unit() ?: RepeatUnit.Weeks
+    Column(Modifier.padding(top = 14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Every", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.width(12.dp))
+            FilledTonalIconButton(
+                onClick = { onChange(rule.copy(interval = (rule.interval - 1).coerceAtLeast(1))) },
+                enabled = rule.interval > 1,
+                modifier = Modifier.size(40.dp)
+            ) { Icon(Icons.Rounded.Remove, "Fewer") }
+            Text(
+                "${rule.interval}",
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.padding(horizontal = 14.dp)
+            )
+            FilledTonalIconButton(
+                onClick = { onChange(rule.copy(interval = (rule.interval + 1).coerceAtMost(99))) },
+                modifier = Modifier.size(40.dp)
+            ) { Icon(Icons.Rounded.Add, "More") }
+        }
+        Spacer(Modifier.height(12.dp))
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(RepeatUnit.values().toList()) { u ->
+                NudgeChip(selected = unit == u, label = u.label, onClick = {
+                    val r = when (u) {
+                        RepeatUnit.Days -> Repeat.DAILY
+                        RepeatUnit.Weeks -> Repeat.WEEKLY
+                        RepeatUnit.Months -> Repeat.MONTHLY
+                        RepeatUnit.Years -> Repeat.YEARLY
+                    }
+                    onChange(Rule(r, rule.interval, if (r == Repeat.WEEKLY) rule.days else 0))
+                })
+            }
+        }
+        if (unit == RepeatUnit.Weeks) {
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                DayOfWeek.values().forEach { day ->
+                    val on = rule.days.has(day)
+                    Box(
+                        Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest)
+                            .toggleable(value = on, role = Role.Checkbox) {
+                                onChange(rule.copy(days = rule.days xor dayBit(day)))
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            day.getDisplayName(TextStyle.NARROW, Locale.getDefault()),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+        if (unit == RepeatUnit.Months) {
+            Spacer(Modifier.height(12.dp))
+            NudgeChip(
+                selected = rule.repeat == Repeat.MONTHLY_LAST,
+                label = "On the last day of the month",
+                onClick = {
+                    onChange(rule.copy(repeat = if (rule.repeat == Repeat.MONTHLY_LAST) Repeat.MONTHLY else Repeat.MONTHLY_LAST))
+                }
+            )
+        }
     }
 }
 

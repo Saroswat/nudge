@@ -24,6 +24,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -192,7 +194,7 @@ fun ItemRow(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    val hasMeta = item.dueAt != null || (showList && list != null)
+                    val hasMeta = item.dueAt != null || (showList && list != null) || item.checklist.isNotEmpty()
                     if (hasMeta) {
                         Spacer(Modifier.height(6.dp))
                         MetaLine(item, list, now, showList)
@@ -225,8 +227,26 @@ private fun MetaLine(item: Item, list: TaskList?, now: Long, showList: Boolean) 
             }
             if (item.repeat != Repeat.NONE) {
                 Icon(
-                    Icons.Rounded.Repeat, item.repeat.label,
+                    Icons.Rounded.Repeat, com.saroswatroy.nudge.util.Recurrence.describe(com.saroswatroy.nudge.util.Rule(item.repeat, item.repeatInterval, item.repeatDays)),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp)
+                )
+            }
+        }
+        if (item.repeat != Repeat.NONE && item.streak >= 2 && !item.done) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.LocalFireDepartment, "Streak", tint = Marigold, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(2.dp))
+                Text("${item.streak}", style = MaterialTheme.typography.labelSmall, color = Marigold, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        if (item.checklist.isNotEmpty()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Checklist, "Checklist", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(3.dp))
+                Text(
+                    "${item.checklist.count { it.done }}/${item.checklist.size}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
