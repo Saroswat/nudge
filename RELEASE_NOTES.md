@@ -1,4 +1,9 @@
-## What's new in Nudge 1.1
+## What's new in Nudge 1.1.1
+
+- **A live sky.** When there's nothing due, the picture on Today follows the time of day. The sun rises, arcs and sets in step with real sunrise and sunset for the season, and a crescent moon and stars come out at night. The words underneath change with it.
+- On Sundays the snooze menu no longer offers "Next week" twice.
+
+## Also in Nudge 1.1
 
 **Add reminders faster**
 - **Speak it.** Tap the mic and say "Call mum tomorrow at 6". Nudge fills in the date and time.
