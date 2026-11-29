@@ -1,6 +1,17 @@
 package com.saroswatroy.nudge
 
+import android.content.Intent
 import android.graphics.Bitmap
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToNode
+import com.saroswatroy.nudge.alarm.EXTRA_ID
+import com.saroswatroy.nudge.data.Step
+import com.saroswatroy.nudge.ui.SnoozeActivity
+import com.saroswatroy.nudge.util.dayBit
+import com.saroswatroy.nudge.util.has
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -68,11 +79,21 @@ class ShowcaseTest {
             )
             val expenseId = repo.save(expense)
             repo.save(Item(title = "Call mum", listId = personal, dueAt = laterToday(2, 30)))
-            repo.save(Item(title = "Leg day", notes = "Squats, lunges, 20 min bike", listId = fitness, dueAt = laterToday(4)))
+            repo.save(Item(title = "Leg day", notes = "Squats, lunges, 20 min bike", listId = fitness, dueAt = laterToday(4), priority = 0))
             repo.save(Item(title = "Morning run", listId = fitness, done = true, completedAt = nowMs - 6 * 3_600_000L))
             repo.save(Item(title = "Pay council tax", listId = personal, done = true, completedAt = nowMs - 3 * 3_600_000L))
 
-            repo.save(Item(title = "Stand-up", listId = work, dueAt = at(nextWeekday(today.plusDays(1)), 9, 30), repeat = Repeat.WEEKDAYS))
+            repo.save(Item(title = "Stand-up", listId = work, dueAt = at(nextWeekday(today.plusDays(1)), 9, 30), repeat = Repeat.WEEKDAYS, streak = 12))
+            val gymDays = dayBit(java.time.DayOfWeek.MONDAY) or dayBit(java.time.DayOfWeek.WEDNESDAY) or dayBit(java.time.DayOfWeek.FRIDAY)
+            var gymDay = today.plusDays(1)
+            while (!gymDays.has(gymDay.dayOfWeek)) gymDay = gymDay.plusDays(1)
+            repo.save(Item(title = "Gym", listId = fitness, dueAt = at(gymDay, 7, 0), repeat = Repeat.WEEKLY, repeatDays = gymDays, streak = 9))
+            repo.save(
+                Item(
+                    title = "Pack for Lisbon", listId = travel, dueAt = at(today.plusDays(3), 20, 0),
+                    checklist = listOf(Step("Passport", true), Step("Chargers", true), Step("Boarding passes"), Step("Sunscreen")),
+                )
+            )
             repo.save(Item(title = "Dentist check-up", notes = "Bring the new insurance card", listId = personal, dueAt = at(today.plusDays(1), 11, 0)))
             repo.save(Item(title = "Book flights to Lisbon", listId = travel, dueAt = at(today.plusDays(3), 19, 0), priority = 1))
             repo.save(Item(title = "Q1 planning deck", listId = work, dueAt = at(today.plusDays(5), 10, 0)))
@@ -102,18 +123,20 @@ class ShowcaseTest {
 
         rule.onNodeWithText("New nudge", useUnmergedTree = true).performClick()
         rule.waitForIdle()
-        rule.onNode(hasSetTextAction()).performTextInput("Pick up Ella from football Friday at 5pm")
+        rule.onNode(hasSetTextAction()).performTextInput("Gym every mon, wed and fri at 7am")
         shot("02_natural_language")
         device.pressBack()
         rule.waitForIdle()
         device.pressBack()
         rule.waitForIdle()
 
-        rule.onNodeWithText("Submit expense report", useUnmergedTree = true).performClick()
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Pack for Lisbon"))
+        rule.onNodeWithText("Pack for Lisbon", useUnmergedTree = true).performClick()
         rule.waitForIdle()
-        shot("03_edit")
+        shot("03_checklist")
         rule.onNodeWithText("Cancel", useUnmergedTree = true).performClick()
         rule.waitForIdle()
+        rule.onNode(hasScrollToNodeAction()).performScrollToIndex(0)
 
         rule.onNodeWithText("Lists", useUnmergedTree = true).performClick()
         shot("04_lists")
@@ -128,10 +151,30 @@ class ShowcaseTest {
 
         rule.onNodeWithText("Today", useUnmergedTree = true).performClick()
         rule.waitForIdle()
+        rule.onNode(hasContentDescription("Search")).performClick()
+        rule.waitForIdle()
+        rule.onNode(hasSetTextAction()).performTextInput("lis")
+        Thread.sleep(600)
+        shot("09_search")
+        device.pressBack()
+        rule.waitForIdle()
+        device.pressBack()
+        rule.waitForIdle()
+
         Notifications.show(instrumentation.targetContext, expense, "💼  Work")
         device.openNotification()
         Thread.sleep(2500)
         shot("07_notification")
+        device.pressBack()
+        Thread.sleep(800)
+
+        instrumentation.targetContext.startActivity(
+            Intent(instrumentation.targetContext, SnoozeActivity::class.java)
+                .putExtra(EXTRA_ID, expense.id)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        Thread.sleep(2500)
+        shot("08_snooze")
         device.pressBack()
     }
 }
