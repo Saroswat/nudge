@@ -3,8 +3,10 @@ package com.saroswatroy.nudge.data
 import android.content.Context
 import androidx.glance.appwidget.updateAll
 import com.saroswatroy.nudge.alarm.AlarmScheduler
-import com.saroswatroy.nudge.util.Recurrence
-import com.saroswatroy.nudge.util.rule
+import com.saroswatroy.nudge.util.advanceOccurrence
+import com.saroswatroy.nudge.util.snoozedUntil
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import com.saroswatroy.nudge.widget.NudgeWidget
 import kotlinx.coroutines.flow.Flow
 import java.time.LocalDate
@@ -18,9 +20,17 @@ class Repo(private val context: Context, private val dao: NudgeDao) {
     suspend fun item(id: Long): Item? = dao.item(id)
     suspend fun list(id: Long): TaskList? = dao.list(id)
 
-    suspend fun save(item: Item): Long {
+    // Widget, notification and screen actions can arrive for the same occurrence.
+    private val writes = Mutex()
+
+    suspend fun save(item: Item): Long = writes.withLock { persist(item) }
+
+    private suspend fun persist(item: Item): Long {
         val id = if (item.id == 0L) dao.insert(item) else {
             dao.update(item); item.id
+        }
+        if (item.id != 0L && (item.done || item.dueAt == null || item.dueAt > System.currentTimeMillis())) {
+            AlarmScheduler.cancel(context, id)
         }
         AlarmScheduler.schedule(context, item.copy(id = id))
         refreshWidget()
@@ -31,27 +41,37 @@ class Repo(private val context: Context, private val dao: NudgeDao) {
      * Completing a repeating item rolls it forward to its next occurrence and grows its streak.
      * Returns the streak after the change (0 for one-off items).
      */
-    suspend fun setDone(item: Item, done: Boolean): Int {
-        val due = item.dueAt
+    suspend fun setDone(item: Item, done: Boolean): Int = writes.withLock {
+        val current = dao.item(item.id) ?: return@withLock 0
+        if (current.dueAt != item.dueAt || current.done == done) return@withLock 0
         val now = System.currentTimeMillis()
-        return if (done && item.repeat != Repeat.NONE && due != null) {
-            val (next, steps) = Recurrence.nextWithSteps(due, item.rule, now)
-            // Completed within its own occurrence: the streak continues. Missed one or more: start again.
-            val streak = if (steps <= 1) item.streak + 1 else 1
-            save(item.copy(dueAt = next, streak = streak, checklist = item.checklist.map { it.copy(done = false) }))
-            streak
+        if (done && current.repeat != Repeat.NONE && current.dueAt != null) {
+            val next = current.advanceOccurrence(now, completed = true)
+            persist(next)
+            next.streak
         } else {
-            save(item.copy(done = done, completedAt = if (done) now else null))
+            persist(current.copy(done = done, completedAt = if (done) now else null))
             0
         }
+    }
+
+    suspend fun skip(item: Item) = writes.withLock {
+        val current = dao.item(item.id) ?: return@withLock
+        if (current.done || current.dueAt == null || current.dueAt != item.dueAt ||
+            current.repeat == Repeat.NONE) return@withLock
+        persist(current.advanceOccurrence(System.currentTimeMillis(), completed = false))
+        Unit
     }
 
     suspend fun snooze(item: Item, minutes: Int) {
         snoozeUntil(item, System.currentTimeMillis() + minutes * 60_000L)
     }
 
-    suspend fun snoozeUntil(item: Item, at: Long) {
-        save(item.copy(dueAt = at, done = false))
+    suspend fun snoozeUntil(item: Item, at: Long) = writes.withLock {
+        val current = dao.item(item.id) ?: return@withLock
+        if (current.done || current.dueAt != item.dueAt || at <= System.currentTimeMillis()) return@withLock
+        persist(current.snoozedUntil(at))
+        Unit
     }
 
     suspend fun search(query: String): List<Item> {
@@ -66,7 +86,7 @@ class Repo(private val context: Context, private val dao: NudgeDao) {
         }.sortedWith(compareBy<Item> { it.done }.thenBy { it.dueAt ?: Long.MAX_VALUE })
     }
 
-    suspend fun delete(item: Item) {
+    suspend fun delete(item: Item) = writes.withLock {
         AlarmScheduler.cancel(context, item.id)
         dao.delete(item)
         refreshWidget()
@@ -110,13 +130,16 @@ class Repo(private val context: Context, private val dao: NudgeDao) {
 
     suspend fun exportJson(): String = Backup.toJson(dao.allLists(), dao.allItems())
 
-    suspend fun importJson(json: String): Int {
-        val (lists, items) = Backup.fromJson(json)
-        dao.allItems().forEach { AlarmScheduler.cancel(context, it.id) }
+    suspend fun importJson(json: String): Int = writes.withLock {
+        val (lists, items) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            Backup.fromJson(json)
+        }
+        val previous = dao.allItems()
         dao.replaceAll(lists, items)
+        previous.forEach { AlarmScheduler.cancel(context, it.id) }
         rescheduleAll()
         refreshWidget()
-        return items.size
+        items.size
     }
 
     suspend fun refreshWidget() {

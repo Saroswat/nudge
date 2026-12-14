@@ -50,6 +50,10 @@ data class Item(
     val notes: String = "",
     val listId: Long? = null,
     val dueAt: Long? = null,
+    /** First scheduled time, used to recover after a short month or a DST gap. */
+    val anchorAt: Long? = null,
+    /** Original due time of this occurrence, retained through repeated snoozes. */
+    val occurrenceAt: Long? = null,
     val repeat: Repeat = Repeat.NONE,
     val priority: Int = 0,
     val done: Boolean = false,
@@ -172,7 +176,14 @@ val MIGRATION_1_2 = object : Migration(1, 2) {
     }
 }
 
-@Database(entities = [Item::class, TaskList::class], version = 2, exportSchema = false)
+val MIGRATION_2_3 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE items ADD COLUMN anchorAt INTEGER")
+        db.execSQL("ALTER TABLE items ADD COLUMN occurrenceAt INTEGER")
+    }
+}
+
+@Database(entities = [Item::class, TaskList::class], version = 3, exportSchema = false)
 @TypeConverters(Converters::class)
 abstract class NudgeDb : RoomDatabase() {
     abstract fun dao(): NudgeDao
@@ -180,7 +191,7 @@ abstract class NudgeDb : RoomDatabase() {
     companion object {
         fun create(context: Context): NudgeDb =
             Room.databaseBuilder(context, NudgeDb::class.java, "nudge.db")
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .addCallback(object : RoomDatabase.Callback() {
                     override fun onCreate(db: SupportSQLiteDatabase) {
                         val seed = listOf(

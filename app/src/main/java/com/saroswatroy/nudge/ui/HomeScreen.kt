@@ -280,13 +280,12 @@ private fun encouragement(left: Int, done: Int): String = when {
 
 @Composable
 private fun NotificationPrompt() {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
     val context = LocalContext.current
     var granted by remember { mutableStateOf(Notifications.canPost(context)) }
     var asked by rememberSaveable { mutableStateOf(false) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { granted = Notifications.canPost(context) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        granted = it
+        granted = Notifications.canPost(context)
         asked = true
     }
     AnimatedVisibility(visible = !granted) {
@@ -315,7 +314,8 @@ private fun NotificationPrompt() {
                 }
                 Spacer(Modifier.width(10.dp))
                 FilledTonalButton(onClick = {
-                    if (asked) {
+                    if (asked || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
                         context.startActivity(
                             Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                                 .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)

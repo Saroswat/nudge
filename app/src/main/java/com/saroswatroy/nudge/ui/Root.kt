@@ -280,6 +280,10 @@ fun NudgeRoot(vm: MainViewModel, incoming: Incoming? = null, onIncomingHandled: 
     editing?.let { request ->
         EditSheet(
             request = request,
+            onSkip = {
+                vm.skip(it)
+                editing = null
+            },
             lists = lists,
             onDismiss = { editing = null },
             onSave = {

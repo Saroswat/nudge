@@ -18,6 +18,30 @@ data class Rule(val repeat: Repeat, val interval: Int = 1, val days: Int = 0) {
 
 val Item.rule: Rule get() = Rule(repeat, repeatInterval.coerceAtLeast(1), repeatDays)
 
+/** Advance one series without moving its usual time to the last snooze. */
+fun Item.advanceOccurrence(now: Long, completed: Boolean, zone: ZoneId = ZoneId.systemDefault()): Item {
+    val scheduled = requireNotNull(occurrenceAt ?: dueAt)
+    require(rule.repeats)
+    val anchor = anchorAt ?: scheduled
+    val (next, steps) = Recurrence.nextWithSteps(scheduled, rule, now, anchor, zone)
+    return copy(
+        dueAt = next, anchorAt = anchor, occurrenceAt = null,
+        streak = when {
+            !completed -> 0
+            steps > 1 -> 1
+            else -> streak + 1
+        },
+        checklist = checklist.map { it.copy(done = false) }
+    )
+}
+
+fun Item.snoozedUntil(at: Long): Item = copy(
+    dueAt = at,
+    occurrenceAt = if (rule.repeats) occurrenceAt ?: dueAt else null,
+    done = false,
+    completedAt = null
+)
+
 object Recurrence {
     /** The first occurrence after [after], stepping from [from]. */
     fun next(from: Long, repeat: Repeat, after: Long): Long = next(from, Rule(repeat), after)
@@ -25,14 +49,23 @@ object Recurrence {
     fun next(from: Long, rule: Rule, after: Long): Long = nextWithSteps(from, rule, after).first
 
     /** The next occurrence after [after], and how many occurrences were stepped over to reach it. */
-    fun nextWithSteps(from: Long, rule: Rule, after: Long): Pair<Long, Int> {
+    fun nextWithSteps(
+        from: Long, rule: Rule, after: Long, anchor: Long = from,
+        zone: ZoneId = ZoneId.systemDefault()
+    ): Pair<Long, Int> {
         if (!rule.repeats) return from to 0
-        var t = ZonedDateTime.ofInstant(Instant.ofEpochMilli(from), ZoneId.systemDefault())
+        val original = Instant.ofEpochMilli(anchor).atZone(zone)
+        var t = Instant.ofEpochMilli(from).atZone(zone)
         var steps = 0
         do {
-            t = step(t, rule)
+            var date = step(t, rule).toLocalDate()
+            if (rule.repeat == Repeat.MONTHLY || rule.repeat == Repeat.YEARLY) {
+                date = date.withDayOfMonth(minOf(original.dayOfMonth, date.lengthOfMonth()))
+            }
+            // A short month or a skipped clock hour affects only this occurrence.
+            t = date.atTime(original.toLocalTime()).atZone(zone)
             steps++
-        } while (t.millis() <= after && steps < 5000)
+        } while (t.millis() <= after)
         return t.millis() to steps
     }
 
@@ -41,8 +74,10 @@ object Recurrence {
         return when (rule.repeat) {
             Repeat.DAILY -> t.plusDays(n)
             Repeat.WEEKDAYS -> {
-                var x = t.plusDays(1)
-                while (x.dayOfWeek.isWeekend()) x = x.plusDays(1)
+                var x = t
+                repeat(n.toInt()) {
+                    do { x = x.plusDays(1) } while (x.dayOfWeek.isWeekend())
+                }
                 x
             }
             Repeat.WEEKLY -> if (rule.days == 0) t.plusWeeks(n) else {
@@ -68,7 +103,7 @@ object Recurrence {
         val n = rule.interval.coerceAtLeast(1)
         return when (rule.repeat) {
             Repeat.NONE -> "Once"
-            Repeat.WEEKDAYS -> "Weekdays"
+            Repeat.WEEKDAYS -> if (n == 1) "Weekdays" else "Every $n weekdays"
             Repeat.DAILY -> if (n == 1) "Daily" else "Every $n days"
             Repeat.WEEKLY -> {
                 val base = if (n == 1) "Weekly" else "Every $n weeks"

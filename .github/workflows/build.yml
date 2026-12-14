@@ -7,13 +7,17 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  checks:
+    uses: ./.github/workflows/devices.yml
   apk:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.name }}
     env:
-      KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+      KEYSTORE_B64: ${{ github.event_name != 'pull_request' && secrets.KEYSTORE_B64 || '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -25,8 +29,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Version
+        id: version
         run: |
           echo "VERSION_NAME=$(tr -d '[:space:]' < version.txt)" >> "$GITHUB_ENV"
+          echo "name=$(tr -d '[:space:]' < version.txt)" >> "$GITHUB_OUTPUT"
           echo "VERSION_CODE=${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
 
       - name: Signing key
@@ -40,20 +46,55 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleRelease --stacktrace
         env:
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEYSTORE_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.KEYSTORE_PASSWORD || '' }}
+          KEY_ALIAS: ${{ github.event_name != 'pull_request' && secrets.KEY_ALIAS || '' }}
+          KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.KEY_PASSWORD || '' }}
 
       - name: Name APK
         run: cp app/build/outputs/apk/release/app-release.apk "Nudge-${VERSION_NAME}.apk"
+
+      - name: Verify APK and compare with v1.1.1
+        if: env.VERSION_NAME == '1.1.2'
+        run: |
+          set -euo pipefail
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
+          apk="Nudge-${VERSION_NAME}.apk"
+          "$signer" verify --print-certs "$apk" > "$RUNNER_TEMP/current-cert.txt"
+          sha256sum "$apk" | tee -a "$GITHUB_STEP_SUMMARY"
+          old="$RUNNER_TEMP/Nudge-1.1.1.apk"
+          if curl -fsSL --retry 2 --max-time 60 https://github.com/Saroswat/nudge/releases/download/v1.1.1/Nudge-1.1.1.apk -o "$old"; then
+            echo "2006bfcdc0c64aaf752866366a472a9f29b79ec599ea3a6f2bc432f2056c5fb2  $old" | sha256sum -c -
+            "$signer" verify --print-certs "$old" > "$RUNNER_TEMP/previous-cert.txt"
+            grep 'certificate SHA-256 digest:' "$RUNNER_TEMP/current-cert.txt" > "$RUNNER_TEMP/current.txt"
+            grep 'certificate SHA-256 digest:' "$RUNNER_TEMP/previous-cert.txt" > "$RUNNER_TEMP/previous.txt"
+            if cmp -s "$RUNNER_TEMP/current.txt" "$RUNNER_TEMP/previous.txt"; then
+              echo "Signing certificate matches v1.1.1." | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::warning::Different signing certificate from v1.1.1. Back up before a fresh install."
+            fi
+          else
+            echo "::warning::Could not compare the previous APK. Current signature verified."
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
           name: Nudge-${{ env.VERSION_NAME }}
           path: Nudge-*.apk
 
+  publish:
+    needs: [checks, apk]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    env:
+      VERSION_NAME: ${{ needs.apk.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Nudge-${{ env.VERSION_NAME }}
       - name: Publish release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.VERSION_NAME }}

@@ -46,7 +46,9 @@ import com.saroswatroy.nudge.util.DateText
 private val WidgetColors = ColorProviders(light = LightColors, dark = DarkColors)
 private val ItemIdKey = ActionParameters.Key<Long>("item_id")
 
-private data class WidgetRow(val id: Long, val title: String, val time: String, val overdue: Boolean)
+private val DueKey = ActionParameters.Key<Long>("due_at")
+
+private data class WidgetRow(val id: Long, val due: Long, val title: String, val time: String, val overdue: Boolean)
 
 class NudgeWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
@@ -56,6 +58,7 @@ class NudgeWidget : GlanceAppWidget() {
             val at = it.dueAt ?: now
             WidgetRow(
                 id = it.id,
+                due = at,
                 title = it.title,
                 time = if (at < now && DateText.day(at, now) != "Today") DateText.due(context, at, now) else DateText.time(context, at),
                 overdue = at < now,
@@ -129,7 +132,7 @@ private fun Content(rows: List<WidgetRow>) {
                                 .size(22.dp)
                                 .cornerRadius(11.dp)
                                 .background(GlanceTheme.colors.primaryContainer)
-                                .clickable(actionRunCallback<CompleteAction>(actionParametersOf(ItemIdKey to row.id)))
+                                .clickable(actionRunCallback<CompleteAction>(actionParametersOf(ItemIdKey to row.id, DueKey to row.due)))
                         ) {}
                         Spacer(GlanceModifier.width(12.dp))
                         Column(GlanceModifier.defaultWeight()) {
@@ -158,7 +161,7 @@ class CompleteAction : ActionCallback {
         val id = parameters[ItemIdKey] ?: return
         val repo = context.app.repo
         val item = repo.item(id) ?: return
-        repo.setDone(item, true)
+        if (item.dueAt == parameters[DueKey] && !item.done) repo.setDone(item, true)
     }
 }
 
