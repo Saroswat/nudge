@@ -78,6 +78,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val settings: StateFlow<Settings> =
         prefs.settings.stateIn(viewModelScope, SharingStarted.Eagerly, Settings())
 
+    fun skip(item: Item) = viewModelScope.launch { repo.skip(item) }
     fun save(item: Item) = viewModelScope.launch { repo.save(item) }
 
     /** Returns the new streak for repeating reminders (0 otherwise). */

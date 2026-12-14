@@ -63,6 +63,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.saroswatroy.nudge.alarm.Notifications
+import com.saroswatroy.nudge.data.Backup
 import com.saroswatroy.nudge.BuildConfig
 import com.saroswatroy.nudge.MainViewModel
 import com.saroswatroy.nudge.R
@@ -83,7 +85,7 @@ import java.time.LocalDate
 fun SettingsScreen(settings: Settings, vm: MainViewModel, snackbar: SnackbarHostState) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var pendingImport by remember { mutableStateOf<String?>(null) }
+    var pendingImport by remember { mutableStateOf<Pair<String, String>?>(null) }
     var confirmClear by remember { mutableStateOf(false) }
     var pickingSummaryTime by remember { mutableStateOf(false) }
 
@@ -93,7 +95,7 @@ fun SettingsScreen(settings: Settings, vm: MainViewModel, snackbar: SnackbarHost
             val ok = runCatching {
                 val json = vm.exportJson()
                 withContext(Dispatchers.IO) {
-                    context.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray()) }
+                    requireNotNull(context.contentResolver.openOutputStream(uri)).use { it.write(json.toByteArray()) }
                 }
             }.isSuccess
             snackbar.showSnackbar(if (ok) "Backup saved" else "Couldn't save the backup")
@@ -102,12 +104,25 @@ fun SettingsScreen(settings: Settings, vm: MainViewModel, snackbar: SnackbarHost
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            val text = runCatching {
+            val preview = runCatching {
                 withContext(Dispatchers.IO) {
-                    context.contentResolver.openInputStream(uri)?.use { it.readBytes().decodeToString() }
+                    val bytes = java.io.ByteArrayOutputStream()
+                    requireNotNull(context.contentResolver.openInputStream(uri)).use { input ->
+                        val buffer = ByteArray(8192)
+                        while (true) {
+                            val size = input.read(buffer)
+                            if (size < 0) break
+                            require(bytes.size() + size <= 16 * 1024 * 1024) { "Backup exceeds 16 MB." }
+                            bytes.write(buffer, 0, size)
+                        }
+                    }
+                    val json = bytes.toByteArray().decodeToString()
+                    val (lists, items) = Backup.fromJson(json)
+                    json to "${items.size} reminders · ${lists.size} lists · ${items.count { it.done }} completed"
                 }
-            }.getOrNull()
-            if (text == null) snackbar.showSnackbar("Couldn't read that file") else pendingImport = text
+            }
+            preview.onSuccess { pendingImport = it }
+                .onFailure { snackbar.showSnackbar("Cannot read this backup. Your data is unchanged.") }
         }
     }
 
@@ -158,7 +173,7 @@ fun SettingsScreen(settings: Settings, vm: MainViewModel, snackbar: SnackbarHost
             SwitchRow(
                 Icons.Rounded.NotificationsActive,
                 "Keep nudging",
-                "Important reminders alert again every 5 minutes until done, for up to an hour",
+                "Up to 12 extra alerts, about five minutes apart. Battery settings may delay them.",
                 settings.keepNudging
             ) { vm.setKeepNudging(it) }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
@@ -172,8 +187,8 @@ fun SettingsScreen(settings: Settings, vm: MainViewModel, snackbar: SnackbarHost
                 ActionRow(
                     Icons.Rounded.Schedule,
                     "Summary time",
-                    DateText.time(context, java.time.LocalDate.now().atStartOfDay(java.time.ZoneId.systemDefault())
-                        .plusMinutes(settings.summaryMinutes.toLong()).toInstant().toEpochMilli())
+                    DateText.time(context, java.time.LocalDate.now().atTime(settings.summaryMinutes / 60, settings.summaryMinutes % 60)
+                        .atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli())
                 ) { pickingSummaryTime = true }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
@@ -187,10 +202,17 @@ fun SettingsScreen(settings: Settings, vm: MainViewModel, snackbar: SnackbarHost
 
         Group("Reliability") {
             ReliabilityRows()
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            ActionRow(Icons.Rounded.NotificationsActive, "Send a test notification", "Check sound and visibility on this phone") {
+                val sent = Notifications.test(context)
+                scope.launch {
+                    snackbar.showSnackbar(if (sent) "Test sent. Check your notifications." else "Enable reminder notifications first.")
+                }
+            }
         }
 
         Group("Your data") {
-            ActionRow(Icons.Rounded.Download, "Export backup", "Save everything to a file") {
+            ActionRow(Icons.Rounded.Download, "Export backup", "Lists and reminders in a readable JSON file. Store it privately.") {
                 exportLauncher.launch("nudge-backup-${LocalDate.now()}.json")
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
@@ -249,11 +271,11 @@ fun SettingsScreen(settings: Settings, vm: MainViewModel, snackbar: SnackbarHost
     }
     }
 
-    pendingImport?.let { json ->
+    pendingImport?.let { (json, counts) ->
         AlertDialog(
             onDismissRequest = { pendingImport = null },
             title = { Text("Restore this backup?") },
-            text = { Text("Everything currently in Nudge will be replaced by the backup.") },
+            text = { Text("$counts\n\nThis replaces all current lists and reminders. Settings stay unchanged. Export a copy first if you want to keep them.") },
             confirmButton = {
                 TextButton(onClick = {
                     pendingImport = null
@@ -344,16 +366,29 @@ private fun ActionRow(icon: ImageVector, title: String, subtitle: String, onClic
 @Composable
 private fun ReliabilityRows() {
     val context = LocalContext.current
+    var alerts by remember { mutableStateOf(Notifications.canPost(context)) }
     var unrestricted by remember { mutableStateOf(Reliability.batteryUnrestricted(context)) }
     var exact by remember { mutableStateOf(Reliability.exactAlarmsAllowed(context)) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        alerts = Notifications.canPost(context)
         unrestricted = Reliability.batteryUnrestricted(context)
         exact = Reliability.exactAlarmsAllowed(context)
     }
     ActionRow(
+        Icons.Rounded.Notifications, "Reminder notifications",
+        if (alerts) "Enabled · Tap for sound and vibration" else "Blocked · Tap to review notification settings"
+    ) {
+        val intent = if (androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+            Intent(AndroidSettings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(AndroidSettings.EXTRA_CHANNEL_ID, Notifications.CHANNEL)
+        } else Intent(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS)
+        context.startActivity(intent.putExtra(AndroidSettings.EXTRA_APP_PACKAGE, context.packageName))
+    }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+    ActionRow(
         Icons.Rounded.BatteryChargingFull,
         "Battery use",
-        if (unrestricted) "Unrestricted, so reminders arrive on time"
+        if (unrestricted) "Unrestricted"
         else "Optimised. If reminders arrive late, set ${Reliability.batteryHint()}"
     ) { Reliability.openAppBatterySettings(context) }
     if (!exact) {

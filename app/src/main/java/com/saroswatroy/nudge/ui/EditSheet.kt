@@ -82,6 +82,8 @@ import com.saroswatroy.nudge.util.DateText
 import com.saroswatroy.nudge.util.NaturalParser
 import com.saroswatroy.nudge.util.Recurrence
 import com.saroswatroy.nudge.util.Rule
+import com.saroswatroy.nudge.util.advanceOccurrence
+import com.saroswatroy.nudge.util.rule
 import com.saroswatroy.nudge.util.dayBit
 import com.saroswatroy.nudge.util.has
 import com.saroswatroy.nudge.util.quickTimes
@@ -108,6 +110,7 @@ fun EditSheet(
     onDismiss: () -> Unit,
     onSave: (Item) -> Unit,
     onDelete: (Item) -> Unit,
+    onSkip: (Item) -> Unit,
 ) {
     val existing = request.item
     val context = LocalContext.current
@@ -135,6 +138,12 @@ fun EditSheet(
     val useParsed = !ignoreParse && !manualSet && parsed.found
     val due: Long? = if (useParsed) parsed.dueAt else manualDue
     val rule: Rule = if (useParsed && parsed.rule != null) parsed.rule!! else Rule(repeat, interval, days)
+    var clock by remember(title, due) { mutableStateOf(System.currentTimeMillis()) }
+    val issue = when {
+        !ignoreParse && !manualSet && parsed.warning != null -> parsed.warning
+        due != null && due != existing?.dueAt && due <= clock -> "This time has passed. Pick a future time or save without a date."
+        else -> null
+    }
     val quick = remember { quickTimes() }
 
     /** Once the person touches a manual control, lock in what the parser found. */
@@ -153,16 +162,20 @@ fun EditSheet(
     }
 
     fun save() {
-        if (title.isBlank()) return
+        clock = System.currentTimeMillis()
+        if (title.isBlank() || issue != null || (due != null && due != existing?.dueAt && due <= clock)) return
         val finalTitle = if (useParsed) parsed.title else title.trim()
         val stillPending = due != null && due > System.currentTimeMillis()
         val base = existing ?: Item(title = finalTitle)
+        val sameSeries = existing != null && due != null && due == existing.dueAt && rule == existing.rule
         val rescheduled = existing != null && stillPending && due != existing.dueAt
         onSave(
             base.copy(
                 title = finalTitle,
                 notes = notes.trim(),
                 dueAt = due,
+                anchorAt = if (sameSeries) base.anchorAt else null,
+                occurrenceAt = if (sameSeries) base.occurrenceAt else null,
                 repeat = if (due == null) Repeat.NONE else rule.repeat,
                 repeatInterval = if (due == null) 1 else rule.interval,
                 repeatDays = if (due == null || rule.repeat != Repeat.WEEKLY) 0 else rule.days,
@@ -223,7 +236,7 @@ fun EditSheet(
                 Spacer(Modifier.width(6.dp))
                 Button(
                     onClick = { save() },
-                    enabled = title.isNotBlank(),
+                    enabled = title.isNotBlank() && issue == null,
                     contentPadding = PaddingValues(horizontal = 22.dp, vertical = 10.dp)
                 ) { Text(if (existing == null) "Add" else "Save") }
             }
@@ -268,6 +281,17 @@ fun EditSheet(
                 }
             }
 
+            if (issue != null) {
+                Text(issue, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
+                TextButton(onClick = {
+                    ignoreParse = true
+                    manualSet = true
+                    manualDue = null
+                    repeat = Repeat.NONE
+                    days = 0
+                    interval = 1
+                }) { Text("Keep as an undated task") }
+            }
             AnimatedVisibility(visible = useParsed) {
                 Surface(
                     shape = CircleShape,
@@ -503,6 +527,17 @@ fun EditSheet(
                         )
                     }
                 }
+            }
+
+            if (existing != null && !existing.done && existing.repeat != Repeat.NONE &&
+                existing.dueAt != null && due == existing.dueAt && rule == existing.rule &&
+                title == existing.title && notes == existing.notes && steps == existing.checklist &&
+                priority == existing.priority && listId == existing.listId) {
+                val next = existing.advanceOccurrence(System.currentTimeMillis(), completed = false)
+                TextButton(onClick = { onSkip(existing) }) {
+                    Text("Skip this occurrence · Next " + DateText.due(context, requireNotNull(next.dueAt)))
+                }
+                Text("Skipping resets the streak and checklist.", style = MaterialTheme.typography.bodySmall)
             }
 
             Label("List")

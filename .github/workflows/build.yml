@@ -7,13 +7,17 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  checks:
+    uses: ./.github/workflows/devices.yml
   apk:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.name }}
     env:
-      KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+      KEYSTORE_B64: ${{ github.event_name != 'pull_request' && secrets.KEYSTORE_B64 || '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -25,8 +29,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Version
+        id: version
         run: |
           echo "VERSION_NAME=$(tr -d '[:space:]' < version.txt)" >> "$GITHUB_ENV"
+          echo "name=$(tr -d '[:space:]' < version.txt)" >> "$GITHUB_OUTPUT"
           echo "VERSION_CODE=${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
 
       - name: Signing key
@@ -40,9 +46,9 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleRelease --stacktrace
         env:
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEYSTORE_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.KEYSTORE_PASSWORD || '' }}
+          KEY_ALIAS: ${{ github.event_name != 'pull_request' && secrets.KEY_ALIAS || '' }}
+          KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.KEY_PASSWORD || '' }}
 
       - name: Name APK
         run: cp app/build/outputs/apk/release/app-release.apk "Nudge-${VERSION_NAME}.apk"
@@ -52,8 +58,20 @@ jobs:
           name: Nudge-${{ env.VERSION_NAME }}
           path: Nudge-*.apk
 
+  publish:
+    needs: [checks, apk]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    env:
+      VERSION_NAME: ${{ needs.apk.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Nudge-${{ env.VERSION_NAME }}
       - name: Publish release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.VERSION_NAME }}

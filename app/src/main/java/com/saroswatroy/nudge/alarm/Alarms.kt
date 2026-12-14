@@ -25,11 +25,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZonedDateTime
 
 const val EXTRA_ID = "item_id"
+const val EXTRA_DUE = "item_due"
 private const val EXTRA_MINUTES = "minutes"
 private const val EXTRA_NAG = "nag"
 private const val ACTION_DONE = "com.saroswatroy.nudge.DONE"
@@ -45,8 +45,15 @@ private fun exactOk(am: AlarmManager) =
     Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()
 
 private fun setAlarm(am: AlarmManager, at: Long, pi: PendingIntent) {
-    if (exactOk(am)) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
-    else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+    if (exactOk(am)) {
+        try {
+            am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+            return
+        } catch (_: SecurityException) {
+            // Exact timing can be revoked between checking and scheduling.
+        }
+    }
+    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
 }
 
 object AlarmScheduler {
@@ -115,10 +122,45 @@ object Notifications {
         )
     }
 
-    fun canPost(context: Context): Boolean =
-        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
-            PackageManager.PERMISSION_GRANTED
+    fun canPost(context: Context, channel: String = CHANNEL): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED) return false
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return false
+        val importance = nm.getNotificationChannel(channel)?.importance ?: return false
+        return nm.areNotificationsEnabled() && importance != NotificationManager.IMPORTANCE_NONE
+    }
+
+    fun test(context: Context): Boolean {
+        if (!canPost(context)) return false
+        val notification = NotificationCompat.Builder(context, CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_nudge)
+            .setContentTitle("Nudge test")
+            .setContentText("This is how your reminder notifications appear.")
+            .setAutoCancel(true)
+            .setTimeoutAfter(30_000L)
+            .setContentIntent(openApp(context, -2))
+            .build()
+        return try {
+            NotificationManagerCompat.from(context).notify(-2, notification)
+            true
+        } catch (_: SecurityException) { false }
+    }
+
+    fun showOverdue(context: Context, count: Int) {
+        if (count == 0 || !canPost(context)) return
+        val notification = NotificationCompat.Builder(context, CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_nudge)
+            .setContentTitle(if (count == 1) "1 overdue reminder" else "$count overdue reminders")
+            .setContentText("Your phone restarted. Open Nudge to review outstanding tasks.")
+            .setContentIntent(openApp(context, -3))
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .build()
+        try {
+            NotificationManagerCompat.from(context).notify(-3, notification)
+        } catch (_: SecurityException) { }
+    }
 
     private fun openApp(context: Context, code: Int) = PendingIntent.getActivity(
         context, code,
@@ -136,12 +178,14 @@ object Notifications {
             Intent(context, ActionReceiver::class.java)
                 .setAction(action)
                 .putExtra(EXTRA_ID, item.id)
+                .putExtra(EXTRA_DUE, item.dueAt ?: -1L)
                 .putExtra(EXTRA_MINUTES, minutes),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val snoozeMenu = PendingIntent.getActivity(
             context, base + 3,
             Intent(context, SnoozeActivity::class.java)
+                .putExtra(EXTRA_DUE, item.dueAt ?: -1L)
                 .putExtra(EXTRA_ID, item.id)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -174,7 +218,7 @@ object Notifications {
     }
 
     fun showSummary(context: Context, due: List<Item>) {
-        if (!canPost(context) || due.isEmpty()) return
+        if (!canPost(context, SUMMARY_CHANNEL) || due.isEmpty()) return
         val now = System.currentTimeMillis()
         val overdue = due.count { (it.dueAt ?: now) < now }
         val title = when (due.size) {
@@ -216,8 +260,9 @@ object Summary {
         if (!settings.summaryEnabled) return
         val zone = ZoneId.systemDefault()
         val now = ZonedDateTime.now(zone)
-        var at = LocalDate.now(zone).atStartOfDay(zone).plusMinutes(settings.summaryMinutes.toLong())
-        if (!at.isAfter(now)) at = at.plusDays(1)
+        val time = java.time.LocalTime.ofSecondOfDay(settings.summaryMinutes * 60L)
+        var at = now.toLocalDate().atTime(time).atZone(zone)
+        if (!at.isAfter(now)) at = now.toLocalDate().plusDays(1).atTime(time).atZone(zone)
         am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at.toInstant().toEpochMilli(), pi)
     }
 }
@@ -235,9 +280,10 @@ class ReminderReceiver : BroadcastReceiver() {
                 val stillDue = item != null && !item.done && (item.dueAt ?: Long.MAX_VALUE) <= System.currentTimeMillis()
                 if (item != null && stillDue) {
                     val list = item.listId?.let { repo.list(it) }
+                    val settings = context.app.prefs.settings.first()
+                    if (nag > 0 && (!settings.keepNudging || item.priority <= 0)) return@launch
                     Notifications.show(context, item, list?.let { "${it.emoji}  ${it.name}" }, nag)
                     repo.refreshWidget()
-                    val settings = context.app.prefs.settings.first()
                     if (settings.keepNudging && item.priority > 0 && nag < NAG_MAX) {
                         AlarmScheduler.scheduleNag(context, id, nag + 1)
                     }
@@ -253,12 +299,13 @@ class ActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val id = intent.getLongExtra(EXTRA_ID, -1L)
         if (id < 0) return
-        NotificationManagerCompat.from(context).cancel(id.toInt())
+        val expected = intent.getLongExtra(EXTRA_DUE, -1L)
         val pending = goAsync()
         receiverScope.launch {
             try {
                 val repo = context.app.repo
                 val item = repo.item(id) ?: return@launch
+                if (item.done || item.dueAt != expected) return@launch
                 when (intent.action) {
                     ACTION_DONE -> repo.setDone(item, true)
                     ACTION_SNOOZE -> repo.snooze(item, intent.getIntExtra(EXTRA_MINUTES, 10))
@@ -293,6 +340,11 @@ class BootReceiver : BroadcastReceiver() {
         receiverScope.launch {
             try {
                 context.app.repo.rescheduleAll()
+                if (intent.action == Intent.ACTION_BOOT_COMPLETED) {
+                    val now = System.currentTimeMillis()
+                    val count = context.app.repo.dueToday().count { (it.dueAt ?: Long.MAX_VALUE) <= now }
+                    Notifications.showOverdue(context, count)
+                }
                 context.app.repo.refreshWidget()
                 Summary.schedule(context, context.app.prefs.settings.first())
             } finally {

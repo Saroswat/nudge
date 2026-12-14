@@ -16,6 +16,7 @@ object NaturalParser {
         val repeat: Repeat?,
         val interval: Int = 1,
         val days: Int = 0,
+        val warning: String? = null,
     ) {
         val found: Boolean get() = dueAt != null
         val rule: Rule? get() = repeat?.let { Rule(it, interval, days) }
@@ -36,6 +37,15 @@ object NaturalParser {
     private const val FULL_DAY = "monday|tuesday|wednesday|thursday|friday|saturday|sunday"
     private const val ANY_DAY = "$FULL_DAY|mon|tues|tue|wed|thurs|thur|thu|fri|sat|sun"
     private const val DAY_LIST = "(?:$ANY_DAY)s?(?:(?:\\s*,\\s*and\\s+|\\s*,\\s*|\\s*&\\s*|\\s+and\\s+)(?:$ANY_DAY)s?)*"
+
+    private val reOnDays = Regex("\\bon\\s+($DAY_LIST)\\b", opts)
+    private val monthNames = java.time.Month.values().flatMap { m ->
+        listOf(m.name.lowercase(), m.name.take(3).lowercase()).map { it to m.value }
+    }.toMap() + ("sept" to 9)
+    private val reDate = Regex(
+        "\\b(?:on\\s+)?(\\d{1,2})(?:st|nd|rd|th)?\\s+(" + monthNames.keys.joinToString("|") +
+            ")(?:,?\\s+(\\d{4}))?\\b", opts
+    )
 
     private val reLastDay = Regex(
         "\\b(?:on\\s+)?(?:the\\s+)?last\\s+day\\s+of\\s+(?:every|each|the)\\s+month\\b|\\bevery\\s+month\\s+on\\s+the\\s+last\\s+day\\b",
@@ -78,6 +88,19 @@ object NaturalParser {
         var minute = 0
         var defaultHour: Int? = null
         var absolute: ZonedDateTime? = null
+        fun invalid(reason: String) = Result(text, null, null, warning = reason)
+
+        reDate.find(work)?.let { m ->
+            val day = m.groupValues[1].toInt()
+            val month = monthNames.getValue(m.groupValues[2].lowercase())
+            val year = m.groupValues[3].toIntOrNull()
+            val years = if (year != null) year..year else today.year..(today.year + 8)
+            date = years.firstNotNullOfOrNull { y ->
+                runCatching { java.time.LocalDate.of(y, month, day) }.getOrNull()
+                    ?.takeIf { year != null || !it.isBefore(today) }
+            } ?: return invalid("Check the calendar date or pick a time.")
+            consume(m)
+        }
 
         var interval = 1
         var days = 0
@@ -123,15 +146,30 @@ object NaturalParser {
             }
         }
 
+        if (rule == Repeat.WEEKLY && days == 0) {
+            reOnDays.find(work)?.let { m ->
+                val selected = reDayWord.findAll(m.groupValues[1])
+                    .mapNotNull { dayNames[it.groupValues[1].lowercase()] }.distinct().toList()
+                if (selected.isNotEmpty()) {
+                    days = selected.fold(0) { mask, day -> mask or dayBit(day) }
+                    date = selected.minOf { nextDay(today, it, includeToday = true) }
+                    consume(m)
+                }
+            }
+        }
         reIn.find(work)?.let { m ->
             val n = m.groupValues[1].lowercase().let { if (it == "a" || it == "an") 1L else it.toLongOrNull() }
             if (n != null) {
                 val unit = m.groupValues[2].lowercase()
-                absolute = when {
-                    unit.startsWith("m") -> now.plusMinutes(n)
-                    unit.startsWith("h") -> now.plusHours(n)
-                    unit.startsWith("d") -> now.plusDays(n)
-                    else -> now.plusWeeks(n)
+                if (n == 0L) return invalid("Choose a time in the future.")
+                when {
+                    unit.startsWith("m") -> absolute = now.plusMinutes(n)
+                    unit.startsWith("h") -> absolute = now.plusHours(n)
+                    else -> {
+                        date = if (unit.startsWith("d")) today.plusDays(n) else today.plusWeeks(n)
+                        defaultHour = now.hour
+                        minute = now.minute
+                    }
                 }
                 consume(m)
             }
@@ -157,6 +195,7 @@ object NaturalParser {
             }
         }
 
+        val part = rePartOfDay.find(work)
         reTime.find(work)?.let { m ->
             val g = m.groupValues
             when {
@@ -174,8 +213,13 @@ object NaturalParser {
                     val h = g[4].toInt()
                     val mi = g[5].toIntOrNull() ?: 0
                     if (h in 0..23 && mi in 0..59) {
-                        // "at 6" almost always means the evening.
-                        hour = if (h in 1..7) h + 12 else h
+                        // Only an unqualified, bare hour uses the evening shortcut.
+                        hour = when {
+                            part != null && h in 1..12 ->
+                                h % 12 + if (part.groupValues[1].equals("morning", true)) 0 else 12
+                            g[5].isEmpty() && g[4].length == 1 && h in 1..7 -> h + 12
+                            else -> h
+                        }
                         minute = mi
                     }
                 }
@@ -191,30 +235,33 @@ object NaturalParser {
                     minute = 0
                 }
             }
-            if (hour != null) consume(m)
+            if (hour == null) return invalid("Check the time or choose it manually.")
+            if (absolute != null) return invalid("Choose a clock time or a delay.")
+            consume(m)
         }
 
-        rePartOfDay.find(work)?.let { m ->
+        part?.let { m ->
             if (hour == null) {
+                minute = 0
                 defaultHour = when (m.groupValues[1].lowercase()) {
                     "morning" -> 9
                     "afternoon" -> 14
                     else -> 18
                 }
-                consume(m)
             }
+            consume(m)
         }
 
         val due: ZonedDateTime? = absolute ?: if (date != null || hour != null || rule != null || defaultHour != null) {
             val d = date ?: today
             val h = hour ?: defaultHour ?: 9
-            val mi = if (hour != null) minute else 0
+            val mi = minute
             var z = d.atTime(h, mi).atZone(now.zone)
             val r = rule
             if (!z.isAfter(now)) {
                 if (r != null && date != null) {
                     z = java.time.Instant.ofEpochMilli(
-                        Recurrence.next(z.millis(), Rule(r, interval, days), now.millis())
+                        Recurrence.nextWithSteps(z.millis(), Rule(r, interval, days), now.millis(), zone = now.zone).first
                     ).atZone(now.zone)
                 } else if (date == null) {
                     z = z.plusDays(1)

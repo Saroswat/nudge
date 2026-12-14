@@ -43,7 +43,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.app.NotificationManagerCompat
+import com.saroswatroy.nudge.alarm.EXTRA_DUE
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.saroswatroy.nudge.alarm.EXTRA_ID
@@ -64,11 +64,11 @@ class SnoozeActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val id = intent.getLongExtra(EXTRA_ID, -1L)
-        NotificationManagerCompat.from(this).cancel(id.toInt())
+        val expected = intent.getLongExtra(EXTRA_DUE, -1L)
         val repo = app.repo
         var item by mutableStateOf<Item?>(null)
         lifecycleScope.launch {
-            item = repo.item(id)
+            item = repo.item(id)?.takeIf { !it.done && it.dueAt == expected }
             if (item == null) finish()
         }
         setContent {

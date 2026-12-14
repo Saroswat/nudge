@@ -9,7 +9,7 @@ object Backup {
     fun toJson(lists: List<TaskList>, items: List<Item>): String {
         val root = JSONObject()
         root.put("format", FORMAT)
-        root.put("version", 1)
+        root.put("version", 2)
         root.put("exportedAt", System.currentTimeMillis())
         root.put("lists", JSONArray().apply {
             lists.forEach {
@@ -32,6 +32,8 @@ object Backup {
                         .put("notes", it.notes)
                         .put("listId", it.listId ?: JSONObject.NULL)
                         .put("dueAt", it.dueAt ?: JSONObject.NULL)
+                        .put("anchorAt", it.anchorAt ?: JSONObject.NULL)
+                        .put("occurrenceAt", it.occurrenceAt ?: JSONObject.NULL)
                         .put("repeat", it.repeat.name)
                         .put("priority", it.priority)
                         .put("done", it.done)
@@ -50,6 +52,8 @@ object Backup {
     fun fromJson(text: String): Pair<List<TaskList>, List<Item>> {
         val root = JSONObject(text)
         require(root.optString("format") == FORMAT) { "This file isn't a Nudge backup." }
+
+        require(root.getInt("version") in 1..2) { "Unsupported backup version." }
 
         fun JSONObject.longOrNull(key: String): Long? = if (isNull(key) || !has(key)) null else getLong(key)
 
@@ -73,17 +77,38 @@ object Backup {
                 notes = o.optString("notes", ""),
                 listId = o.longOrNull("listId"),
                 dueAt = o.longOrNull("dueAt"),
-                repeat = runCatching { Repeat.valueOf(o.optString("repeat", "NONE")) }.getOrDefault(Repeat.NONE),
+                anchorAt = o.longOrNull("anchorAt"),
+                occurrenceAt = o.longOrNull("occurrenceAt"),
+                repeat = Repeat.valueOf(o.getString("repeat")),
                 priority = o.optInt("priority", 0),
                 done = o.optBoolean("done", false),
                 completedAt = o.longOrNull("completedAt"),
                 createdAt = o.optLong("createdAt", System.currentTimeMillis()),
-                repeatInterval = o.optInt("repeatInterval", 1).coerceAtLeast(1),
+                repeatInterval = o.optInt("repeatInterval", 1),
                 repeatDays = o.optInt("repeatDays", 0),
                 streak = o.optInt("streak", 0),
-                checklist = stepsFromJson(o.optString("checklist", "")),
+                checklist = o.optString("checklist", "").let { raw ->
+                    if (raw.isEmpty()) emptyList() else {
+                        val steps = JSONArray(raw)
+                        List(steps.length()) { index ->
+                            val step = steps.getJSONObject(index)
+                            Step(step.getString("t"), step.getBoolean("d"))
+                        }
+                    }
+                },
             )
         }
+        val ids = lists.map { it.id }.toSet()
+        require(ids.size == lists.size && lists.all { it.id > 0 && it.name.isNotBlank() }) {
+            "Invalid or duplicate list in backup."
+        }
+        require(items.map { it.id }.toSet().size == items.size && items.all { item ->
+            item.id > 0 && item.title.isNotBlank() && item.repeatInterval in 1..99 &&
+                item.repeatDays in 0..127 && item.streak >= 0 &&
+                (item.listId == null || item.listId in ids) &&
+                (item.repeat == Repeat.NONE || item.dueAt != null) &&
+                listOfNotNull(item.dueAt, item.anchorAt, item.occurrenceAt).all { it in 0..253402300799999L }
+        }) { "Invalid reminder, duplicate ID or missing list in backup." }
         return lists to items
     }
 }
