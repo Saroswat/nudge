@@ -1,0 +1,4 @@
+Physical size: 1344x2992
+Physical density: 560
+Override density: 480
+16
