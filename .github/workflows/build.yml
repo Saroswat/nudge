@@ -53,6 +53,29 @@ jobs:
       - name: Name APK
         run: cp app/build/outputs/apk/release/app-release.apk "Nudge-${VERSION_NAME}.apk"
 
+      - name: Verify APK and compare with v1.1.1
+        if: env.VERSION_NAME == '1.1.2'
+        run: |
+          set -euo pipefail
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
+          apk="Nudge-${VERSION_NAME}.apk"
+          "$signer" verify --print-certs "$apk" > "$RUNNER_TEMP/current-cert.txt"
+          sha256sum "$apk" | tee -a "$GITHUB_STEP_SUMMARY"
+          old="$RUNNER_TEMP/Nudge-1.1.1.apk"
+          if curl -fsSL --retry 2 --max-time 60 https://github.com/Saroswat/nudge/releases/download/v1.1.1/Nudge-1.1.1.apk -o "$old"; then
+            echo "2006bfcdc0c64aaf752866366a472a9f29b79ec599ea3a6f2bc432f2056c5fb2  $old" | sha256sum -c -
+            "$signer" verify --print-certs "$old" > "$RUNNER_TEMP/previous-cert.txt"
+            grep 'certificate SHA-256 digest:' "$RUNNER_TEMP/current-cert.txt" > "$RUNNER_TEMP/current.txt"
+            grep 'certificate SHA-256 digest:' "$RUNNER_TEMP/previous-cert.txt" > "$RUNNER_TEMP/previous.txt"
+            if cmp -s "$RUNNER_TEMP/current.txt" "$RUNNER_TEMP/previous.txt"; then
+              echo "Signing certificate matches v1.1.1." | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::warning::Different signing certificate from v1.1.1. Back up before a fresh install."
+            fi
+          else
+            echo "::warning::Could not compare the previous APK. Current signature verified."
+          fi
+
       - uses: actions/upload-artifact@v4
         with:
           name: Nudge-${{ env.VERSION_NAME }}
